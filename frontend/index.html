@@ -4,15 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="EcoBI Intelligence — Plataforma Corporativa Local-First de Inteligência Financeira, Preditiva, Simulação What-If, Governança ESG e Exportação Nativa Power BI (PBIP/PBIR).">
-  <meta name="theme-color" content="#183A32">
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <meta id="meta-theme-color" name="theme-color" content="#396D3C">
+  <link rel="icon" type="image/png" sizes="400x400" href="/static/assets/branding/ecobi-logo.png">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261123-1">
+  <link rel="apple-touch-icon" href="/static/assets/branding/ecobi-logo.png">
   <title>EcoBI Intelligence — Inteligência Financeira, ESG &amp; Governança Local-First</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fustat:wght@500;600;700&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <script>
     try {
-      document.documentElement.setAttribute("data-theme", localStorage.getItem("ecobi_theme_preference") === "dark" ? "dark" : "light");
+      var savedTheme = localStorage.getItem("ecobi_theme_preference") === "dark" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", savedTheme);
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261121-2">
+  <link rel="stylesheet" href="/static/tokens.css?v=20261125-3">
+  <link rel="stylesheet" href="/static/styles.css?v=20261125-3">
 </head>
 <body>
   <a href="#main-content" class="skip-link">Pular para o conteúdo principal</a>
@@ -22,16 +29,12 @@
 
   <div class="app-shell">
     <!-- ====================================================================
-         SIDEBAR DE NAVEGAÇÃO (SUSTAINABLE TECH #183A32)
+         SIDEBAR DE NAVEGAÇÃO (IDENTIDADE EDITORIAL ECOBI_LP)
          ==================================================================== -->
     <aside id="app-sidebar" class="sidebar" aria-label="Menu Lateral de Módulos EcoBI" data-tour="sidebar">
       <div class="sidebar-brand">
         <button type="button" id="btn-toggle-sidebar" class="brand-logo brand-logo-toggle" aria-label="Recolher menu lateral" aria-controls="app-sidebar" aria-expanded="true" title="Recolher menu">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2C6.5 2 3 6.5 3 12c0 4.2 2.5 7.8 6.2 9.2.5.2.8-.2.8-.7v-3.5c0-2.8 2.2-5 5-5h4.3c.5 0 .7-.3.7-.8C20 5.5 16.5 2 12 2z"/>
-            <path d="M9 17c0-4.5 3.5-8 8-8"/>
-            <path d="M7 11h3v6"/>
-          </svg>
+          <img src="/static/assets/branding/ecobi-logo.png" alt="Logo EcoBI Intelligence" class="brand-logo-img" width="38" height="38">
         </button>
         <span class="sidebar-brand-name">EcoBI Intelligence</span>
       </div>
@@ -151,13 +154,6 @@
 
       <div class="sidebar-footer">
         <button type="button" id="btn-open-onboarding-sidebar" class="btn btn-ghost btn-sm" aria-label="Abrir ajuda e tutorial" title="Ajuda e tutorial">Ajuda e tutorial</button>
-        <div class="privacy-seal">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-          </svg>
-          <span>100% Local · Zero Cloud AI</span>
-        </div>
       </div>
     </aside>
 
@@ -2018,9 +2014,7 @@
     <div class="modal-card">
       <div class="modal-header">
         <div class="modal-brand-row">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-          </svg>
+          <img src="/static/assets/branding/ecobi-logo.png" alt="" aria-hidden="true" class="brand-logo-img modal-brand-logo" width="26" height="26">
           <h2 id="modal-session-title">Sessão Local &amp; Consentimento LGPD</h2>
         </div>
         <button type="button" id="btn-close-session-modal" class="icon-btn modal-close-btn" aria-label="Fechar janela de sessão">
@@ -2029,6 +2023,7 @@
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
         </button>
+      </div>
 
       <div class="modal-body">
         <p class="modal-intro">Identifique o operador responsável para rastreabilidade na trilha de auditoria local (<code>POST /api/auth/session</code>). Nenhum dado é transmitido para nuvem externa.</p>
@@ -2073,7 +2068,7 @@
     </div>
   </div>
 
-  <script src="/static/onboarding.js?v=20261121-2" defer></script>
-  <script src="/static/app.js?v=20261121-2" defer></script>
+  <script src="/static/onboarding.js?v=20261125-1" defer></script>
+  <script src="/static/app.js?v=20261125-1" defer></script>
 </body>
 </html>

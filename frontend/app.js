@@ -25,11 +25,11 @@
       surfaceBg: "#131A29",
       surfaceBorder: "#2C374F",
       gridLine: "#B0C4E0",
-      gridLineOpacity: "0.18",
+      gridLineOpacity: "0.17",
       axisLine: "#B0C4E0",
-      axisLineOpacity: "0.36",
+      axisLineOpacity: "0.34",
       axisTick: "#B0C4E0",
-      axisTickOpacity: "0.42",
+      axisTickOpacity: "0.40",
       axisText: "#CBD6EA",
       splitLine: "#8CE8A8",
       splitBg: "#1D2E35",
@@ -48,25 +48,25 @@
       markerHalo: "#131A29",
       legendText: "#E4E9F5",
       financeRevenue: "#A0EBA5",
-      financeCost: "#64CDBA",
-      financeMargin: "#F0AA77",
+      financeCost: "#23D8B7",
+      financeMargin: "#82B4D0",
       ramTrack: "#2A354D",
       ramArc: "#A0EBA5",
-      ramArcCritical: "#E7B267",
+      ramArcCritical: "#EC7777",
       ramValueText: "#E4E9F5",
       ramSubText: "#B1BAD0",
-      fontFamily: "Inter, 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      fontFamily: "'Inter Tight', system-ui, -apple-system, 'Segoe UI', sans-serif",
     },
     light: {
       surfaceBg: "#FFFFFF",
-      surfaceBorder: "#D5DFD7",
-      gridLine: "#D5E0D8",
-      gridLineOpacity: "1",
-      axisLine: "#9FB2A5",
-      axisLineOpacity: "1",
-      axisTick: "#9FB2A5",
-      axisTickOpacity: "1",
-      axisText: "#2B4239",
+      surfaceBorder: "rgba(18, 33, 23, 0.11)",
+      gridLine: "#122117",
+      gridLineOpacity: "0.08",
+      axisLine: "#122117",
+      axisLineOpacity: "0.20",
+      axisTick: "#122117",
+      axisTickOpacity: "0.25",
+      axisText: "#53655A",
       splitLine: "#1D5A47",
       splitBg: "#EAF5EE",
       splitBorder: "#9AC6A9",
@@ -82,16 +82,16 @@
       ciStroke: "#0D856E",
       ciStrokeOpacity: "0.60",
       markerHalo: "#FFFFFF",
-      legendText: "#262926",
-      financeRevenue: "#16866B",
-      financeCost: "#5687A5",
-      financeMargin: "#C8784A",
-      ramTrack: "#D8E4DB",
-      ramArc: "#25814A",
-      ramArcCritical: "#A96512",
-      ramValueText: "#262926",
-      ramSubText: "#5F675F",
-      fontFamily: "Inter, 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      legendText: "#122117",
+      financeRevenue: "#396D3C",
+      financeCost: "#168F7D",
+      financeMargin: "#5687A5",
+      ramTrack: "#E3EAE4",
+      ramArc: "#396D3C",
+      ramArcCritical: "#A63A3A",
+      ramValueText: "#122117",
+      ramSubText: "#4A594F",
+      fontFamily: "'Inter Tight', system-ui, -apple-system, 'Segoe UI', sans-serif",
     },
   };
 
@@ -123,7 +123,7 @@
       swBase.style.borderTop = `2.5px dashed ${theme.baselineLine}`;
     }
     if (swCi) {
-      swCi.style.backgroundColor = getActiveThemeName() === "dark" ? "rgba(43, 228, 194, 0.22)" : "rgba(27, 154, 126, 0.18)";
+      swCi.style.backgroundColor = getActiveThemeName() === "dark" ? "rgba(43, 228, 194, 0.18)" : "rgba(27, 154, 126, 0.16)";
       swCi.style.border = `1.5px dashed ${theme.ciStroke}`;
     }
   }
@@ -2883,10 +2883,16 @@
     });
   }
 
+  function syncThemeColorMeta(theme) {
+    const meta = document.getElementById("meta-theme-color") || document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#101522" : "#396D3C");
+  }
+
   function applyUiPreferences() {
     const theme = localStorage.getItem(STORAGE_KEYS.THEME) === "dark" ? "dark" : "light";
     const sidebarCollapsed = localStorage.getItem(STORAGE_KEYS.SIDEBAR_COLLAPSED) === "true";
     document.documentElement.setAttribute("data-theme", theme);
+    syncThemeColorMeta(theme);
     const themeButton = document.getElementById("btn-toggle-theme");
     if (themeButton) {
       themeButton.setAttribute("aria-label", theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro");
@@ -3060,6 +3066,7 @@
     document.getElementById("btn-toggle-theme")?.addEventListener("click", () => {
       const theme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
       document.documentElement.setAttribute("data-theme", theme);
+      syncThemeColorMeta(theme);
       localStorage.setItem(STORAGE_KEYS.THEME, theme);
       document.getElementById("btn-toggle-theme")?.setAttribute("aria-label", theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro");
       document.getElementById("btn-toggle-theme")?.setAttribute("aria-pressed", String(theme === "dark"));
@@ -3069,6 +3076,7 @@
     if (typeof MutationObserver === "function") {
       const themeObserver = new MutationObserver((mutations) => {
         if (mutations.some((m) => m.attributeName === "data-theme")) {
+          syncThemeColorMeta(getActiveThemeName());
           syncAllChartsToTheme();
         }
       });

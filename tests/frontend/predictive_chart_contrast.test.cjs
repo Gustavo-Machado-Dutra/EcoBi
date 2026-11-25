@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 
 const ROOT = path.resolve(__dirname, "..", "..");
+const TOKENS_TEXT = fs.readFileSync(path.join(ROOT, "frontend", "tokens.css"), "utf8");
 const CSS_TEXT = fs.readFileSync(path.join(ROOT, "frontend", "styles.css"), "utf8");
 const APP_JS = fs.readFileSync(path.join(ROOT, "frontend", "app.js"), "utf8");
 const INDEX_HTML = fs.readFileSync(path.join(ROOT, "frontend", "index.html"), "utf8");
@@ -31,6 +32,13 @@ function parseTokens(block) {
     tokens[m[1]] = m[2].trim();
   }
   return tokens;
+}
+
+function resolveToken(value, tokens, depth = 0) {
+  if (depth > 6 || !value) return value;
+  const m = value.trim().match(/^var\((--[a-z0-9-]+)\)$/i);
+  if (m && tokens[m[1]]) return resolveToken(tokens[m[1]], tokens, depth + 1);
+  return value.trim();
 }
 
 function extractChartPalettesFromAppJs() {
@@ -111,7 +119,6 @@ test("renderPredictiveChart uses explicit theme SVG presentation attributes and 
     assert.ok(!body.includes(legacyHex), `renderPredictiveChart must not hardcode ${legacyHex}`);
   }
 
-  // Every polyline/polygon/line/text must have explicit SVG attributes so stale CSS never causes black fills
   assert.ok(body.includes('<polygon class="predictive-ci-area"'), "CI area polygon must exist");
   assert.ok(body.includes('fill="${theme.ciFill}" fill-opacity="${theme.ciFillOpacity}" stroke="none"'), "CI polygon must carry explicit fill and fill-opacity");
   assert.ok(body.includes('<polyline class="predictive-ci-bound" points="${upperCoords.join(" ")}" fill="none"'), "CI upper polyline must explicitly set fill=none");
@@ -146,31 +153,33 @@ test("RAM gauge SVG, cache-busting asset URLs, and predictive legend in index.ht
   const legendBlock = INDEX_HTML.slice(Math.max(0, legendIdx - 160), legendIdx + 550);
   assert.ok(!legendBlock.includes('<div class="chart-legend" aria-hidden="true">'), "Chart legend must be screen-reader accessible");
 
+  assert.match(INDEX_HTML, /\/static\/tokens\.css\?v=/, "tokens.css link must include cache-busting query");
   assert.match(INDEX_HTML, /\/static\/styles\.css\?v=/, "styles.css link must include cache-busting query");
   assert.match(INDEX_HTML, /\/static\/app\.js\?v=/, "app.js script must include cache-busting query");
   assert.match(INDEX_HTML, /\/static\/onboarding\.js\?v=/, "onboarding.js script must include cache-busting query");
+  assert.ok(CSS_TEXT.includes("var(--chart-surface)"), "styles.css must consume centralized chart tokens");
 });
 
-test("CHART_THEME_PALETTES in app.js matches CSS tokens and meets WCAG 2.1 contrast thresholds in Light and Dark Mode", () => {
-  const lightBlock = extractBlock(CSS_TEXT, /\/\*\s*Modern Green Enterprise 3\.0[\s\S]*?:root\s*\{/);
-  const darkBlock = extractBlock(CSS_TEXT, /html\[data-theme=dark\]\s*\{/);
+test("CHART_THEME_PALETTES in app.js matches tokens.css and meets WCAG 2.1 contrast thresholds in Light and Dark Mode", () => {
+  const lightBlock = extractBlock(TOKENS_TEXT, /:root,\s*html\[data-theme="light"\],\s*\[data-theme="light"\]\s*\{/);
+  const darkBlock = extractBlock(TOKENS_TEXT, /html\[data-theme="dark"\],\s*\[data-theme="dark"\]\s*\{/);
   const light = parseTokens(lightBlock);
   const dark = parseTokens(darkBlock);
   const palettes = extractChartPalettesFromAppJs();
 
-  assert.equal(palettes.light.surfaceBg, light["--chart-surface"]);
-  assert.equal(palettes.light.historyLine, light["--chart-series-history"]);
-  assert.equal(palettes.light.forecastLine, light["--chart-series-forecast"]);
-  assert.equal(palettes.light.baselineLine, light["--chart-series-baseline"]);
+  assert.equal(palettes.light.surfaceBg, resolveToken(light["--chart-surface"], light));
+  assert.equal(palettes.light.historyLine, resolveToken(light["--chart-series-history"], light));
+  assert.equal(palettes.light.forecastLine, resolveToken(light["--chart-series-forecast"], light));
+  assert.equal(palettes.light.baselineLine, resolveToken(light["--chart-series-baseline"], light));
 
-  assert.equal(palettes.dark.surfaceBg, dark["--chart-surface"]);
-  assert.equal(palettes.dark.historyLine, dark["--chart-series-history"]);
-  assert.equal(palettes.dark.forecastLine, dark["--chart-series-forecast"]);
-  assert.equal(palettes.dark.baselineLine, dark["--chart-series-baseline"]);
+  assert.equal(palettes.dark.surfaceBg, resolveToken(dark["--chart-surface"], dark));
+  assert.equal(palettes.dark.historyLine, resolveToken(dark["--chart-series-history"], dark));
+  assert.equal(palettes.dark.forecastLine, resolveToken(dark["--chart-series-forecast"], dark));
+  assert.equal(palettes.dark.baselineLine, resolveToken(dark["--chart-series-baseline"], dark));
 
   for (const [modeName, p, t, cardHex] of [
-    ["light", palettes.light, light, "#F5F6F5"],
-    ["dark", palettes.dark, dark, "#1A2132"],
+    ["light", palettes.light, light, resolveToken(light["--bg-card"], light)],
+    ["dark", palettes.dark, dark, resolveToken(dark["--bg-card"], dark)],
   ]) {
     const surface = parseColor(p.surfaceBg);
     const card = parseColor(cardHex);
@@ -189,7 +198,7 @@ test("CHART_THEME_PALETTES in app.js matches CSS tokens and meets WCAG 2.1 contr
     assert.ok(contrastRatio(axisText, surface) >= 4.5, `${modeName} axis text contrast must be >= 4.5:1`);
     assert.ok(contrastRatio(splitText, splitBg) >= 4.5, `${modeName} split pill text contrast must be >= 4.5:1`);
     assert.ok(contrastRatio(legendText, card) >= 4.5, `${modeName} legend text contrast must be >= 4.5:1`);
-    assert.equal(p.legendText.toUpperCase(), t["--color-text-primary"].toUpperCase());
+    assert.equal(p.legendText.toUpperCase(), resolveToken(t["--text-primary"], t).toUpperCase());
 
     assert.ok(contrastRatio(histLine, surface) >= 3.0, `${modeName} history series contrast must be >= 3:1`);
     assert.ok(contrastRatio(fcLine, surface) >= 3.0, `${modeName} forecast series contrast must be >= 3:1`);

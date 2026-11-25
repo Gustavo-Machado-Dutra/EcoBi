@@ -1,0 +1,341 @@
+/* ==========================================================================
+   EcoBI Intelligence — Design System & Tokens Centralizados
+   Fonte Oficial: EcoBi_LP/css/tokens.css
+   Direção Artística: Minimalismo Editorial (Apple) × Clareza Comercial (AbacatePay)
+   ========================================================================== */
+
+:root,
+html[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Identidade Institucional do Modo Claro */
+  --brand-gold: #F2C230;
+  --brand-white: #FFFFFF;
+  --brand-green: #396D3C;
+
+  /* Fundos e Superfícies (Modo Claro Editorial) */
+  --bg-primary: #FFFFFF;
+  --bg-secondary: #F6F7F5;
+  --bg-surface: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #F1F3EF;
+  --bg-muted: #F4F6F3;
+  --bg-header: rgba(255, 255, 255, 0.88);
+  --bg-deep: #112217;
+
+  /* Tipografia */
+  --text-primary: #122117;
+  --text-secondary: #4A594F;
+  --text-muted: #6E7D73;
+  --text-on-deep: #FFFFFF;
+
+  /* Acentos e Ações */
+  --accent-primary: #396D3C;
+  --accent-primary-hover: #2E5931;
+  --accent-primary-soft: rgba(57, 109, 60, 0.08);
+  --accent-primary-border: rgba(18, 33, 23, 0.22);
+  --accent-primary-contrast: #FFFFFF;
+  --hover-accent-border: rgba(18, 33, 23, 0.22);
+  --accent-secondary: #1E7B68;
+  --accent-highlight: #F2C230;
+  --focus-ring: #396D3C;
+
+  /* Botões (CTAs em Amarelo Oficial EcoBI) */
+  --cta-bg: #F2C230;
+  --cta-hover: #E3B322;
+  --cta-text: #122117;
+
+  --btn-secondary-bg: transparent;
+  --btn-secondary-border: rgba(18, 33, 23, 0.22);
+  --btn-secondary-hover: #F1F3EF;
+  --btn-secondary-hover-border: #122117;
+
+  /* Bordas e Campos */
+  --border-color: rgba(18, 33, 23, 0.11);
+  --input-border: rgba(18, 33, 23, 0.22);
+  --input-bg: #F6F7F5;
+
+  /* Cores Semânticas */
+  --success: #2D6A3E;
+  --warning: #8A5B00;
+  --danger: #A63A3A;
+  --info: #3C6D8A;
+  --status-ok: var(--success);
+  --status-warn: var(--warning);
+  --status-block: var(--danger);
+
+  /* Badges & Feedback Semântico (WCAG AA) */
+  --badge-ok-bg: #EAF5EE;
+  --badge-ok-fg: #1D5A36;
+  --badge-ok-border: #B5D6BF;
+  --badge-warn-bg: #FDF4DB;
+  --badge-warn-fg: #6E4900;
+  --badge-warn-border: #E5C568;
+  --badge-err-bg: #FDEEEE;
+  --badge-err-fg: #8C2528;
+  --badge-err-border: #E8B5B8;
+  --badge-info-bg: #EDF4F8;
+  --badge-info-fg: #26516B;
+  --badge-info-border: #BCD4E2;
+
+  /* App Shell */
+  --app-window: #FFFFFF;
+  --app-topbar: rgba(255, 255, 255, 0.88);
+  --app-sidebar: #F6F7F5;
+  --app-panel: #FFFFFF;
+  --app-panel-hover: #F1F3EF;
+  --app-nav-active-bg: #000000;
+  --app-nav-active-text: #FFFFFF;
+  --app-nav-active-icon: #FFFFFF;
+  --app-highlight-soft-bg: rgba(242, 194, 48, 0.20);
+  --app-highlight-accent: #396D3C;
+
+  /* Gráficos & Visualização (Modo Claro EcoBi_LP) */
+  --color-chart-primary: #396D3C;
+  --color-chart-secondary: #168F7D;
+  --color-chart-tertiary: #5687A5;
+  --color-chart-neutral: #8C9B90;
+
+  --chart-surface: #FFFFFF;
+  --chart-surface-border: rgba(18, 33, 23, 0.11);
+  --chart-grid-line: rgba(18, 33, 23, 0.08);
+  --chart-axis-line: rgba(18, 33, 23, 0.20);
+  --chart-axis-text: #53655A;
+  --chart-split-line: #1D5A47;
+  --chart-split-bg: #EAF5EE;
+  --chart-split-border: #9AC6A9;
+  --chart-split-text: #143D30;
+  --chart-series-history: #144B3C;
+  --chart-series-forecast: #0D856E;
+  --chart-series-baseline: #C45D1E;
+  --chart-ci-fill: rgba(27, 154, 126, 0.16);
+  --chart-ci-stroke: rgba(13, 133, 110, 0.60);
+  --chart-marker-halo: #FFFFFF;
+  --chart-track: #E3EAE4;
+
+  --backdrop-overlay: rgba(10, 20, 14, 0.52);
+
+  /* Elevação Contida */
+  --shadow-sm: 0 1px 3px rgba(18, 33, 23, 0.04);
+  --shadow-md: 0 14px 36px rgba(18, 33, 23, 0.08), 0 1px 3px rgba(18, 33, 23, 0.04);
+  --shadow-window: 0 24px 60px rgba(18, 33, 23, 0.09), 0 2px 8px rgba(18, 33, 23, 0.04);
+  --shadow-modal: 0 28px 72px rgba(10, 20, 14, 0.22);
+
+  /* Tipografia Oficial EcoBi_LP */
+  --font-display: "Fustat", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter Tight", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", Consolas, monospace;
+  --font-sans: var(--font-body);
+
+  /* Geometria, Espaçamento e Movimento */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+
+  --sidebar-width: 256px;
+  --sidebar-collapsed-width: 72px;
+  --topbar-height: 72px;
+
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 180ms;
+  --dur-base: 280ms;
+
+  /* Mapeamento Documentado de Aliases para Compatibilidade */
+  --color-app-background: var(--bg-primary);
+  --color-shell: var(--bg-primary);
+  --color-sidebar: var(--app-sidebar);
+  --color-surface: var(--bg-surface);
+  --color-card: var(--bg-card);
+  --color-card-hover: var(--bg-elevated);
+  --surface: var(--bg-surface);
+  --surface-primary: var(--bg-surface);
+  --surface-secondary: var(--bg-elevated);
+  --surface-elevated: var(--bg-elevated);
+  --surface-subtle: var(--bg-muted);
+  --surface-hover: var(--bg-elevated);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border-color);
+  --color-input-border: var(--input-border);
+  --border: var(--border-color);
+  --border-subtle: var(--border-color);
+  --border-strong: var(--input-border);
+  --brand-primary: var(--accent-primary);
+  --brand-primary-hover: var(--accent-primary-hover);
+  --brand-secondary: var(--accent-secondary);
+  --brand-accent: var(--brand-gold);
+  --brand-accent-soft: #E3B322;
+  --brand-accent-ink: #122117;
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+}
+
+/* ==========================================================================
+   Modo Escuro Oficial EcoBI — 100% Sincronizado com EcoBi_LP/css/tokens.css
+   ========================================================================== */
+html[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 1. Tokens Canônicos Oficiais Dark Mode */
+  --color-app-background: #101522;
+  --color-shell: #101522;
+  --color-sidebar: #141A2C;
+  --color-surface: #1A2132;
+  --color-card: #1A2132;
+  --color-card-hover: #252E43;
+  --color-secondary: #252E43;
+  --color-muted: #20283A;
+
+  --color-mint: #A0EBA5;
+  --color-mint-hover: #B2F2B5;
+  --color-teal: #23D8B7;
+
+  --color-text-primary: #E4E9F5;
+  --color-text-secondary: #B1BAD0;
+  --color-text-muted: #8491A7;
+
+  --color-border: #30394D;
+  --color-input-border: #3C4660;
+
+  --color-success: #62CB8A;
+  --color-warning: #E7B267;
+  --color-danger: #EC7777;
+  --color-info: #82B4D0;
+
+  /* Gráficos Oficiais Dark Mode (EcoBi_LP) */
+  --color-chart-primary: #A0EBA5;
+  --color-chart-secondary: #23D8B7;
+  --color-chart-tertiary: #82B4D0;
+  --color-chart-neutral: #8491A7;
+
+  --chart-surface: #131A29;
+  --chart-surface-border: #2C374F;
+  --chart-grid-line: rgba(176, 196, 224, 0.17);
+  --chart-axis-line: rgba(176, 196, 224, 0.34);
+  --chart-axis-text: #CBD6EA;
+  --chart-split-line: #8CE8A8;
+  --chart-split-bg: #1D2E35;
+  --chart-split-border: #3B7366;
+  --chart-split-text: #D7F7DC;
+  --chart-series-history: #6AE896;
+  --chart-series-forecast: #2BE4C2;
+  --chart-series-baseline: #F5A356;
+  --chart-ci-fill: rgba(43, 228, 194, 0.18);
+  --chart-ci-stroke: rgba(98, 237, 211, 0.65);
+  --chart-marker-halo: #131A29;
+  --chart-track: #2A354D;
+
+  /* 2. Mapeamento Semântico Centralizado */
+  --bg-primary: var(--color-app-background);
+  --bg-secondary: var(--color-sidebar);
+  --bg-surface: var(--color-surface);
+  --bg-card: var(--color-card);
+  --bg-elevated: var(--color-card-hover);
+  --bg-muted: var(--color-muted);
+  --bg-header: rgba(16, 21, 34, 0.90);
+  --bg-deep: var(--color-surface);
+
+  --text-primary: var(--color-text-primary);
+  --text-secondary: var(--color-text-secondary);
+  --text-muted: var(--color-text-muted);
+  --text-on-deep: var(--color-text-primary);
+
+  /* Destaque Institucional no Dark Mode: Amarelo Oficial #F2C230 */
+  --accent-primary: #F2C230;
+  --accent-primary-hover: #FFD65A;
+  --accent-primary-soft: rgba(242, 194, 48, 0.12);
+  --accent-primary-border: rgba(242, 194, 48, 0.30);
+  --accent-primary-contrast: #101522;
+  --hover-accent-border: var(--accent-primary-border);
+  --accent-secondary: var(--color-teal);
+  --accent-highlight: var(--accent-primary);
+  --focus-ring: var(--accent-primary);
+
+  --cta-bg: var(--accent-primary);
+  --cta-hover: var(--accent-primary-hover);
+  --cta-text: var(--accent-primary-contrast);
+
+  --btn-secondary-bg: var(--color-card);
+  --btn-secondary-border: var(--color-border);
+  --btn-secondary-hover: var(--color-card-hover);
+  --btn-secondary-hover-border: var(--accent-primary-border);
+
+  --border-color: var(--color-border);
+  --input-border: var(--color-input-border);
+  --input-bg: #131A29;
+
+  --success: var(--color-success);
+  --warning: var(--color-warning);
+  --danger: var(--color-danger);
+  --info: var(--color-info);
+  --status-ok: var(--color-success);
+  --status-warn: var(--color-warning);
+  --status-block: var(--color-danger);
+
+  /* Badges & Feedback Semântico Dark (WCAG AA) */
+  --badge-ok-bg: rgba(98, 203, 138, 0.14);
+  --badge-ok-fg: #A8EBC0;
+  --badge-ok-border: rgba(98, 203, 138, 0.36);
+  --badge-warn-bg: rgba(242, 194, 48, 0.14);
+  --badge-warn-fg: #FFE082;
+  --badge-warn-border: rgba(242, 194, 48, 0.35);
+  --badge-err-bg: rgba(236, 119, 119, 0.16);
+  --badge-err-fg: #FFB8B8;
+  --badge-err-border: rgba(236, 119, 119, 0.38);
+  --badge-info-bg: rgba(130, 180, 208, 0.14);
+  --badge-info-fg: #B8DCF0;
+  --badge-info-border: rgba(130, 180, 208, 0.35);
+
+  /* App Shell Dark */
+  --app-window: var(--color-shell);
+  --app-topbar: var(--bg-header);
+  --app-sidebar: var(--color-sidebar);
+  --app-panel: var(--color-card);
+  --app-panel-hover: var(--color-card-hover);
+  --app-nav-active-bg: rgba(242, 194, 48, 0.14);
+  --app-nav-active-text: #F2C230;
+  --app-nav-active-icon: #F2C230;
+  --app-highlight-soft-bg: rgba(242, 194, 48, 0.14);
+  --app-highlight-accent: #F2C230;
+
+  --backdrop-overlay: rgba(8, 12, 20, 0.72);
+
+  /* Sombras Oficiais Dark */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.18);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.36), 0 1px 3px rgba(0, 0, 0, 0.22);
+  --shadow-window: 0 20px 56px rgba(0, 0, 0, 0.44), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.48);
+
+  /* Aliases compatíveis Dark */
+  --surface: var(--bg-surface);
+  --surface-primary: var(--bg-surface);
+  --surface-secondary: var(--bg-elevated);
+  --surface-elevated: var(--bg-elevated);
+  --surface-subtle: var(--bg-muted);
+  --surface-hover: var(--bg-elevated);
+  --border: var(--border-color);
+  --border-subtle: var(--border-color);
+  --border-strong: var(--input-border);
+  --brand-primary: var(--accent-primary);
+  --brand-primary-hover: var(--accent-primary-hover);
+  --brand-secondary: var(--color-teal);
+  --brand-accent: var(--accent-primary);
+  --brand-accent-soft: var(--accent-primary-hover);
+  --brand-accent-ink: #101522;
+}
