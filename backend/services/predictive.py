@@ -150,6 +150,29 @@ def _increment_period_label(last_period: str, steps_ahead: int) -> str:
     return f"T+{steps_ahead}"
 
 
+def _parse_period_sort_key(series: pd.Series) -> pd.Series:
+    """Gera chave cronológica ordenável para formatos YYYY-MM, YYYY-MM-DD, DD/MM/YYYY e MM/YYYY."""
+    def _to_ts(val: Any) -> pd.Timestamp:
+        if isinstance(val, (datetime, pd.Timestamp)):
+            return pd.Timestamp(val)
+        s = str(val or "").strip()
+        if not s:
+            return pd.Timestamp.max
+        m_ym = re.match(r"^(\d{4})[-/](\d{1,2})$", s)
+        if m_ym:
+            return pd.Timestamp(year=int(m_ym.group(1)), month=int(m_ym.group(2)), day=1)
+        m_my = re.match(r"^(\d{1,2})[-/](\d{4})$", s)
+        if m_my:
+            return pd.Timestamp(year=int(m_my.group(2)), month=int(m_my.group(1)), day=1)
+        m_dmy = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$", s)
+        if m_dmy:
+            return pd.Timestamp(year=int(m_dmy.group(3)), month=int(m_dmy.group(2)), day=int(m_dmy.group(1)))
+        ts = pd.to_datetime(s, errors="coerce")
+        return ts if pd.notna(ts) else pd.Timestamp.max
+
+    return series.map(_to_ts)
+
+
 # ============================================================================
 # Baselines de Referência
 # ============================================================================
@@ -191,6 +214,8 @@ def run_predictive_analysis(
     model_type: str = "ridge",
     forecast_horizon: int = 6,
     actor: str = "system",
+    entity_column: Optional[str] = None,
+    entity_value: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Treina modelo preditivo temporal em Scikit-Learn com garantias de causalidade e backtesting.
 
@@ -264,8 +289,41 @@ def run_predictive_analysis(
         # Se a coluna de tempo não existir, cria índice ordenado ou seleciona a primeira coluna
         time_column = df_raw.columns[0]
 
-    # Ordenação cronológica estrita
-    df_sorted = df_raw.copy().sort_values(by=time_column).reset_index(drop=True)
+    # Isolamento opcional por entidade para evitar vazamento ou propagação entre séries diferentes
+    entity_caveats: List[str] = []
+    if entity_column and entity_value is not None:
+        from backend.services.data_quality import normalize_header_name
+
+        norm_target_ent = normalize_header_name(entity_column)
+        resolved_ent_col = next(
+            (c for c in df_raw.columns if str(c) == entity_column or normalize_header_name(str(c)) == norm_target_ent),
+            None,
+        )
+        if resolved_ent_col is None:
+            raise ValueError(f"Coluna de entidade '{entity_column}' não encontrada para isolamento da série.")
+        df_raw = df_raw[df_raw[resolved_ent_col].astype(str).str.strip() == str(entity_value).strip()].copy()
+        entity_caveats.append(f"Série isolada para '{resolved_ent_col}={entity_value}' sem cruzamento entre entidades.")
+
+    # Ordenação cronológica estrita (suporta YYYY-MM, YYYY-MM-DD, DD/MM/YYYY e MM/YYYY)
+    df_sorted = df_raw.copy()
+    df_sorted["_chrono_sort_key"] = _parse_period_sort_key(df_sorted[time_column])
+    df_sorted = df_sorted.sort_values(by=["_chrono_sort_key", time_column], kind="mergesort").reset_index(drop=True)
+    df_sorted = df_sorted.drop(columns=["_chrono_sort_key"], errors="ignore")
+
+    # Caso existam múltiplas linhas por período (ex.: múltiplas entidades sem filtro), consolida antes de ffill/lags
+    if df_sorted[time_column].duplicated().any() and target_column in df_sorted.columns:
+        df_sorted[target_column] = _parse_numeric_series(df_sorted[target_column])
+        agg_spec: Dict[str, Any] = {target_column: lambda s: s.sum(min_count=1)}
+        if feature_columns:
+            for fcol in feature_columns:
+                if fcol in df_sorted.columns and fcol not in (target_column, time_column):
+                    df_sorted[fcol] = _parse_numeric_series(df_sorted[fcol])
+                    agg_spec[fcol] = lambda s: s.sum(min_count=1)
+        df_sorted = df_sorted.groupby(time_column, sort=False, as_index=False).agg(agg_spec)
+        entity_caveats.append(
+            "Múltiplos registros por período consolidados cronologicamente antes de imputação/lags para evitar vazamento entre séries."
+        )
+
     available_points = len(df_sorted)
 
     # Verificação de tamanho mínimo de série temporal
@@ -353,9 +411,9 @@ def run_predictive_analysis(
         result_payload["analysis_id"] = analysis_record["id"]
         return result_payload
 
-    # Conversão da coluna alvo para numérico
-    y_series = _parse_numeric_series(df_sorted[target_column])
-    null_ratio = float(y_series.isna().mean())
+    # Conversão da coluna alvo para numérico (split temporal pré-imputação + forward-fill causal)
+    y_raw_series = _parse_numeric_series(df_sorted[target_column])
+    null_ratio = float(y_raw_series.isna().mean())
     if null_ratio > 0.20:
         reason = f"Coluna alvo '{target_column}' possui {null_ratio*100:.1f}% de valores nulos (teto tolerável: 20%)."
         result_payload = {
@@ -387,8 +445,21 @@ def run_predictive_analysis(
         result_payload["analysis_id"] = analysis_record["id"]
         return result_payload
 
-    # Imputação forward-fill estritamente causal (sem backfill futuro) para nulos pontuais <= 20%
-    y_series = y_series.ffill()
+    # Separação pré-imputação (~75% treino, ~25% teste): .ffill() aplicado isoladamente no treino e depois causalmente no teste
+    raw_split_idx = max(6, int(math.floor(len(df_sorted) * 0.75)))
+    if len(df_sorted) - raw_split_idx < 2:
+        raw_split_idx = max(1, len(df_sorted) - 2)
+
+    def _causal_ffill_after_split(ser: pd.Series, split_pos: int) -> pd.Series:
+        tr_seg = ser.iloc[:split_pos].ffill()
+        if split_pos >= len(ser):
+            return tr_seg
+        seed = tr_seg.iloc[-1] if len(tr_seg) > 0 else np.nan
+        te_with_seed = pd.concat([pd.Series([seed]), ser.iloc[split_pos:]], ignore_index=True).ffill().iloc[1:]
+        te_with_seed.index = ser.iloc[split_pos:].index
+        return pd.concat([tr_seg, te_with_seed])
+
+    y_series = _causal_ffill_after_split(y_raw_series, raw_split_idx)
     if y_series.std() == 0 or np.isnan(y_series.std()):
         reason = f"Coluna alvo '{target_column}' é constante (desvio padrão nulo), impedindo modelagem preditiva."
         result_payload = {
@@ -435,11 +506,12 @@ def run_predictive_analysis(
     feat_df["sin_month"] = np.sin(2 * np.pi * months / 12.0)
     feat_df["cos_month"] = np.cos(2 * np.pi * months / 12.0)
 
-    # Inclusão de features exógenas se fornecidas e válidas (defasadas em 1 período para garantir causalidade)
+    # Inclusão de features exógenas se fornecidas e válidas (split pré-imputação + lag 1 causal)
     if feature_columns:
         for col in feature_columns:
             if col in df_sorted.columns and col != target_column and col != time_column:
-                exog_series = _parse_numeric_series(df_sorted[col]).ffill().bfill()
+                exog_raw = _parse_numeric_series(df_sorted[col])
+                exog_series = _causal_ffill_after_split(exog_raw, raw_split_idx)
                 feat_df[f"{col}_lag1"] = exog_series.shift(1)
 
     # Descarta apenas as 2 primeiras observações devido aos lags (shift 2)
@@ -672,8 +744,9 @@ def run_predictive_analysis(
 
     # 11. Limitações e Ressalvas Explícitas
     limitations: List[str] = [
-        "Projeções calculadas com engenharia de features 100% causal (lags e médias móveis passadas).",
+        "Projeções calculadas com engenharia de features 100% causal (lags e médias móveis passadas, com split pré-imputação).",
         "Intervalos de incerteza (90% de confiança) baseados nos resíduos do backtesting temporal com expansão sqrt(h).",
+        *entity_caveats,
     ]
     if available_points < 24:
         limitations.append(
@@ -724,6 +797,14 @@ def run_predictive_analysis(
         },
         "temporal_split": temporal_split,
         "backtest_folds": backtest_folds,
+        "test_predictions": [
+            {
+                "period": str(p),
+                "actual": round(float(a), 6),
+                "predicted": round(float(pr), 6),
+            }
+            for p, a, pr in zip(periods_full[n_train:], y_test, y_test_pred)
+        ],
         "forecast": forecast_list,
         "baseline_comparison_status": baseline_comparison_status,
         "limitations": limitations,

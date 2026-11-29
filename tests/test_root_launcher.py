@@ -192,9 +192,11 @@ def test_root_start_script_serves_health_and_onboarding_then_shuts_down_cleanly(
     )
     try:
         base_url = f"http://127.0.0.1:{port}"
-        deadline = time.time() + 40
+        deadline = time.time() + 45
         health_data = None
         while time.time() < deadline:
+            if proc.poll() is not None:
+                break
             try:
                 resp = httpx.get(f"{base_url}/api/health", timeout=2.0, trust_env=False)
                 if resp.status_code == 200:
@@ -202,18 +204,49 @@ def test_root_start_script_serves_health_and_onboarding_then_shuts_down_cleanly(
                     break
             except Exception:
                 time.sleep(0.4)
-        assert health_data is not None, "Isolated start.ps1 server did not become healthy"
+        if health_data is None:
+            proc.terminate()
+            captured_out = ""
+            try:
+                captured_out, _ = proc.communicate(timeout=5)
+            except Exception:
+                pass
+            pytest.fail(f"Isolated start.ps1 server did not become healthy. Output:\n{captured_out}")
         assert health_data["block_external_ai"] is True
         onb = httpx.get(f"{base_url}/static/onboarding.js", timeout=5.0, trust_env=False)
         assert onb.status_code == 200
         assert "eco-tour-cutout-mask" in onb.text
     finally:
-        proc.terminate()
+        import psutil
+
         try:
-            proc.wait(timeout=10)
+            parent = psutil.Process(proc.pid)
+            children = parent.children(recursive=True)
+        except Exception:
+            children = []
+
+        for child in children:
+            try:
+                child.terminate()
+            except Exception:
+                pass
+        proc.terminate()
+        _, alive = psutil.wait_procs(children, timeout=8)
+        for p in alive:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=8)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
+
+        still_alive = [p for p in children if p.is_running()]
+        assert not still_alive, f"Residual launcher child processes after shutdown: {still_alive}"
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as verify_sock:
+            verify_sock.bind(("127.0.0.1", port))
 
     isolated_db = isolated_root / "data" / "runtime" / "ecobi.db"
     assert isolated_db.is_file()

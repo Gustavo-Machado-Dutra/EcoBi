@@ -88,6 +88,7 @@ class FinancialEsgRequest(BaseModel):
     period_start: Optional[str] = None
     period_end: Optional[str] = None
     emission_factor_source: Optional[str] = None
+    emissions_mode: Optional[str] = "auto"
 
 
 class PredictiveRequest(BaseModel):
@@ -268,10 +269,33 @@ def _safe_parse_json(raw: Any, fallback: Any) -> Any:
         return fallback
 
 
+def _attach_dataset_role(dataset: Dict[str, Any]) -> Dict[str, Any]:
+    item = dict(dataset)
+    cols_raw = item.get("columns_json") or "[]"
+    cols = _safe_parse_json(cols_raw, [])
+    if not isinstance(cols, list):
+        cols = []
+    persisted = database.get_dataset_mapping(str(item.get("id", ""))) if item.get("id") else {}
+    res = data_quality.resolve_dataset_columns([str(c) for c in cols], persisted)
+    role_info = data_quality.classify_dataset_role(
+        [str(c) for c in cols],
+        filename=str(item.get("filename", "")),
+        resolution=res,
+    )
+    item["table_role"] = role_info
+    item["ambiguities"] = res.get("ambiguities", [])
+    return item
+
+
 def _enrich_quality_report(report: Dict[str, Any], dataset_id: str) -> Dict[str, Any]:
     summary = _safe_parse_json(report.get("summary_json"), {})
     if not isinstance(summary, dict):
         summary = {}
+
+    mappings = database.get_dataset_mapping(dataset_id)
+    auto_mappings = summary.get("auto_detected_mappings", {})
+    if not isinstance(auto_mappings, dict):
+        auto_mappings = {}
 
     col_profiles = summary.get("column_profiles", {})
     outliers_by_col = summary.get("outliers_by_column", {})
@@ -286,9 +310,9 @@ def _enrich_quality_report(report: Dict[str, Any], dataset_id: str) -> Dict[str,
             "null_percentage": prof.get("null_pct", 0.0),
             "unique_count": prof.get("unique_count", 0),
             "outliers_detected": outliers_by_col.get(col_name, 0),
+            "canonical_mapping": mappings.get(col_name) or auto_mappings.get(col_name) or "",
         })
 
-    mappings = database.get_dataset_mapping(dataset_id)
     enriched = dict(report)
     enriched["summary"] = summary
     enriched["overall_quality_score"] = summary.get("overall_quality_score", report.get("completeness_pct", 0.0))
@@ -298,6 +322,9 @@ def _enrich_quality_report(report: Dict[str, Any], dataset_id: str) -> Dict[str,
     enriched["inconsistencies"] = summary.get("inconsistencies", [])
     enriched["columns"] = columns_list
     enriched["mappings"] = mappings
+    enriched["auto_detected_mappings"] = auto_mappings
+    enriched["ambiguities"] = summary.get("ambiguities", [])
+    enriched["table_role"] = summary.get("table_role")
     return enriched
 
 
@@ -318,6 +345,7 @@ def _format_validation_record(row_dict: Dict[str, Any]) -> Dict[str, Any]:
         "discrepancies": _safe_parse_json(row_dict.get("discrepancies_json"), []),
         "discrepancies_json": row_dict.get("discrepancies_json"),
         "caveats": caveats,
+        "validation_completeness": metrics_obj.get("validation_completeness"),
         "metrics": metrics_obj,
         "esg_methodology": _safe_parse_json(row_dict.get("esg_methodology_json"), {}),
         "esg_methodology_json": row_dict.get("esg_methodology_json"),
@@ -607,7 +635,7 @@ def get_project_detail_endpoint(
     _session: Dict[str, Any] = Depends(get_current_session),
 ) -> Dict[str, Any]:
     project = _get_project_or_404(project_id)
-    datasets = database.list_datasets(project_id)
+    datasets = [_attach_dataset_role(d) for d in database.list_datasets(project_id)]
     analyses = database.list_analyses(project_id)
     return {
         **project,
@@ -1082,8 +1110,17 @@ def list_datasets_endpoint(
     _session: Dict[str, Any] = Depends(get_current_session),
 ) -> Dict[str, Any]:
     _get_project_or_404(project_id)
-    datasets = database.list_datasets(project_id)
+    datasets = [_attach_dataset_role(d) for d in database.list_datasets(project_id)]
     return {"datasets": datasets, "count": len(datasets)}
+
+
+@app.get("/api/projects/{project_id}/datasets/relationships")
+def get_dataset_relationships_endpoint(
+    project_id: str,
+    _session: Dict[str, Any] = Depends(get_current_session),
+) -> Dict[str, Any]:
+    _get_project_or_404(project_id)
+    return data_quality.analyze_project_dataset_relationships(project_id)
 
 
 @app.get("/api/projects/{project_id}/datasets/dictionary")
@@ -1189,6 +1226,8 @@ def analyze_financial_esg_endpoint(
             period_start=payload.period_start,
             period_end=payload.period_end,
             actor=actor,
+            emissions_mode=payload.emissions_mode or "auto",
+            emission_factor_source=payload.emission_factor_source,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

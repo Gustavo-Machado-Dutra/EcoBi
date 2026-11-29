@@ -93,7 +93,8 @@ def test_financial_esg_deterministic_and_credit_separation(
     transp_factor = next(f for f in factors if "transp" in f["id"].lower() or "transporte" in f["category"].lower())
 
     assert diesel_factor["factor_value"] == 0.00268
-    assert elec_factor["factor_value"] in (0.0000385, 0.0385)
+    assert elec_factor["unit"] == "tCO2/MWh"
+    assert elec_factor["factor_value"] > 0
     assert transp_factor["factor_value"] == 0.000098
 
     # Escopo 1 = combustivel_litros * 0.00268
@@ -101,10 +102,19 @@ def test_financial_esg_deterministic_and_credit_separation(
     sc1_esperado = round(comb_total * float(diesel_factor["factor_value"]), 4)
     assert abs(esg_kpis["scope1_co2e_tons"] - sc1_esperado) < 1e-3
 
-    # Escopo 2 = energia_kwh * factor_elec
-    energia_total = float(df_raw["energia_kwh"].sum())
-    sc2_esperado = round(energia_total * float(elec_factor["factor_value"]), 4)
-    assert abs(esg_kpis["scope2_co2e_tons"] - sc2_esperado) < 1e-3
+    # Escopo 2 = soma de (energia_kwh / 1.000) * fator SIN MCTI do período (tCO2/MWh)
+    from backend.services.sin_emission_factors import resolve_sin_factor_for_period
+
+    db_factors = database.list_emission_factors()
+    sc2_esperado = round(
+        sum(
+            (float(r["energia_kwh"]) / 1000.0)
+            * float(resolve_sin_factor_for_period(r["periodo"], db_factors)["factor_tco2_mwh"])
+            for _, r in df_raw.iterrows()
+        ),
+        4,
+    )
+    assert abs(esg_kpis["scope2_co2e_tons"] - sc2_esperado) < 1e-4
 
     # Escopo 3 = volume_entregas * 0.1 * factor_transp
     entregas_total = float(df_raw["volume_total_entregas_un"].sum())

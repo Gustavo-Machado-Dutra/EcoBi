@@ -515,28 +515,11 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
     (6, "006_phase4_scheduler_multiproject", MIGRATION_006_SQL),
 ]
 
+from backend.services.sin_emission_factors import SIN_OBTAINED_AT, build_official_sin_emission_factors
+
 # Fatores oficiais de referência deterministicamente cadastrados
 OFFICIAL_EMISSION_FACTORS: List[Dict[str, Any]] = [
-    {
-        "id": "ef_elec_kwh_2024",
-        "scope": "Escopo 2",
-        "category": "Energia Elétrica",
-        "source": "MCTI / SIN Brasil",
-        "version": "v2024.1",
-        "unit": "tCO2e/kWh",
-        "factor_value": 0.0000385,
-        "valid_period": "2024",
-    },
-    {
-        "id": "ef_elec_mwh_2024",
-        "scope": "Escopo 2",
-        "category": "Energia Elétrica",
-        "source": "MCTI / SIN Brasil",
-        "version": "v2024.1",
-        "unit": "tCO2e/MWh",
-        "factor_value": 0.0385,
-        "valid_period": "2024",
-    },
+    *build_official_sin_emission_factors(),
     {
         "id": "ef_diesel_l_2024",
         "scope": "Escopo 1",
@@ -544,8 +527,14 @@ OFFICIAL_EMISSION_FACTORS: List[Dict[str, Any]] = [
         "source": "GHG Protocol Brasil",
         "version": "v2024.1",
         "unit": "tCO2e/L",
+        "original_unit": "tCO2e/L",
+        "normalized_unit": "tCO2e/L",
         "factor_value": 0.00268,
+        "normalized_factor_value": 0.00268,
         "valid_period": "2024",
+        "obtained_at": SIN_OBTAINED_AT,
+        "methodology": "Fator direto de combustão estacionária/móvel (GHG Protocol Brasil).",
+        "granularity": "annual",
     },
     {
         "id": "ef_transp_tkm_2024",
@@ -554,8 +543,14 @@ OFFICIAL_EMISSION_FACTORS: List[Dict[str, Any]] = [
         "source": "GHG Protocol Brasil",
         "version": "v2024.1",
         "unit": "tCO2e/t.km",
+        "original_unit": "tCO2e/t.km",
+        "normalized_unit": "tCO2e/t.km",
         "factor_value": 0.000098,
+        "normalized_factor_value": 0.000098,
         "valid_period": "2024",
+        "obtained_at": SIN_OBTAINED_AT,
+        "methodology": "Fator médio rodoviário por tonelada-quilômetro (GHG Protocol Brasil).",
+        "granularity": "annual",
     },
 ]
 
@@ -745,6 +740,25 @@ def get_applied_migrations(conn: Optional[sqlite3.Connection] = None) -> List[in
         return _execute(c)
 
 
+def _ensure_emission_factors_metadata_columns(conn: sqlite3.Connection) -> None:
+    """Garante idempotentemente colunas de metadados completos em emission_factors sem alterar schema_migrations."""
+    existing_cols = {
+        row[1] if isinstance(row, tuple) else row["name"]
+        for row in conn.execute("PRAGMA table_info(emission_factors);").fetchall()
+    }
+    extra_cols = (
+        ("original_unit", "TEXT NOT NULL DEFAULT ''"),
+        ("normalized_unit", "TEXT NOT NULL DEFAULT ''"),
+        ("normalized_factor_value", "REAL"),
+        ("obtained_at", "TEXT NOT NULL DEFAULT ''"),
+        ("methodology", "TEXT NOT NULL DEFAULT ''"),
+        ("granularity", "TEXT NOT NULL DEFAULT ''"),
+    )
+    for col_name, col_ddl in extra_cols:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE emission_factors ADD COLUMN {col_name} {col_ddl};")
+
+
 def bootstrap_defaults(
     conn: sqlite3.Connection,
     secret_key: Optional[str] = None,
@@ -754,15 +768,34 @@ def bootstrap_defaults(
     Nenhum segredo ou token em texto claro é emitido em logs.
     """
     now = utc_now_iso()
+    _ensure_emission_factors_metadata_columns(conn)
 
-    # 1. Bootstrap de fatores de emissão oficiais
+    # 1. Bootstrap de fatores de emissão oficiais (remove legado 2023 rotulado erroneamente como 2024)
     with transaction(conn):
+        conn.execute(
+            "DELETE FROM emission_factors WHERE id IN ('ef_elec_kwh_2024', 'ef_elec_mwh_2024') AND valid_period = '2024';"
+        )
         for factor in OFFICIAL_EMISSION_FACTORS:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO emission_factors (
-                    id, scope, category, source, version, unit, factor_value, valid_period, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                INSERT INTO emission_factors (
+                    id, scope, category, source, version, unit, factor_value, valid_period,
+                    original_unit, normalized_unit, normalized_factor_value, obtained_at, methodology, granularity, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    scope = excluded.scope,
+                    category = excluded.category,
+                    source = excluded.source,
+                    version = excluded.version,
+                    unit = excluded.unit,
+                    factor_value = excluded.factor_value,
+                    valid_period = excluded.valid_period,
+                    original_unit = excluded.original_unit,
+                    normalized_unit = excluded.normalized_unit,
+                    normalized_factor_value = excluded.normalized_factor_value,
+                    obtained_at = excluded.obtained_at,
+                    methodology = excluded.methodology,
+                    granularity = excluded.granularity;
                 """,
                 (
                     factor["id"],
@@ -773,6 +806,12 @@ def bootstrap_defaults(
                     factor["unit"],
                     factor["factor_value"],
                     factor["valid_period"],
+                    factor.get("original_unit") or factor["unit"],
+                    factor.get("normalized_unit") or factor["unit"],
+                    factor.get("normalized_factor_value"),
+                    factor.get("obtained_at") or "",
+                    factor.get("methodology") or "",
+                    factor.get("granularity") or "",
                     now,
                 ),
             )
@@ -1529,20 +1568,41 @@ def create_emission_factor(
     factor_value: float,
     valid_period: str,
     factor_id: Optional[str] = None,
+    original_unit: Optional[str] = None,
+    normalized_unit: Optional[str] = None,
+    normalized_factor_value: Optional[float] = None,
+    obtained_at: Optional[str] = None,
+    methodology: Optional[str] = None,
+    granularity: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
 ) -> Dict[str, Any]:
-    """Cadastra ou atualiza um fator de emissão no catálogo."""
+    """Cadastra ou atualiza um fator de emissão no catálogo com metadados completos."""
     fid = factor_id or f"ef_{uuid.uuid4().hex[:12]}"
     now = utc_now_iso()
+    orig_u = original_unit or unit
+    norm_u = normalized_unit or ("tCO2/kWh" if orig_u.lower() in ("tco2/mwh", "tco2e/mwh") else orig_u)
+    norm_val = (
+        normalized_factor_value
+        if normalized_factor_value is not None
+        else (round(float(factor_value) / 1000.0, 8) if orig_u.lower() in ("tco2/mwh", "tco2e/mwh") else float(factor_value))
+    )
+    obt = obtained_at or now[:10]
+    meth = methodology or f"Fator cadastrado para {category} ({orig_u})."
+    gran = granularity or ("monthly" if len(str(valid_period).strip()) >= 7 else "annual")
 
     def _execute(target_conn: sqlite3.Connection) -> Dict[str, Any]:
+        _ensure_emission_factors_metadata_columns(target_conn)
         target_conn.execute(
             """
             INSERT OR REPLACE INTO emission_factors (
-                id, scope, category, source, version, unit, factor_value, valid_period, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                id, scope, category, source, version, unit, factor_value, valid_period,
+                original_unit, normalized_unit, normalized_factor_value, obtained_at, methodology, granularity, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
-            (fid, scope, category, source, version, unit, factor_value, valid_period, now),
+            (
+                fid, scope, category, source, version, unit, factor_value, valid_period,
+                orig_u, norm_u, norm_val, obt, meth, gran, now,
+            ),
         )
         return {
             "id": fid,
@@ -1551,8 +1611,14 @@ def create_emission_factor(
             "source": source,
             "version": version,
             "unit": unit,
+            "original_unit": orig_u,
+            "normalized_unit": norm_u,
             "factor_value": factor_value,
+            "normalized_factor_value": norm_val,
             "valid_period": valid_period,
+            "obtained_at": obt,
+            "methodology": meth,
+            "granularity": gran,
             "created_at": now,
         }
 

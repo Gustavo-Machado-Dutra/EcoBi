@@ -150,6 +150,7 @@ def get_multiproject_overview(
     accessible_projects = _get_accessible_projects(user_id=user_id, role=role)
 
     total_revenue = 0.0
+    total_net_revenue = 0.0
     total_operating_profit = 0.0
     total_emissions = 0.0
     total_scope1 = 0.0
@@ -167,6 +168,7 @@ def get_multiproject_overview(
         kpis = _extract_project_kpis(p["id"])
         if kpis["has_data"]:
             total_revenue += kpis["receita_bruta"]
+            total_net_revenue += kpis["receita_liquida"]
             total_operating_profit += kpis["lucro_operacional"]
             total_emissions += kpis["emissoes_totais_tco2e"]
             total_scope1 += kpis["emissoes_escopo_1_tco2e"]
@@ -189,6 +191,7 @@ def get_multiproject_overview(
             "has_data": kpis["has_data"],
             "data_origin": kpis["data_origin"],
             "receita_bruta": kpis["receita_bruta"],
+            "receita_liquida": kpis["receita_liquida"],
             "lucro_operacional": kpis["lucro_operacional"],
             "margem_operacional_pct": kpis["margem_operacional_pct"],
             "emissoes_totais_tco2e": kpis["emissoes_totais_tco2e"],
@@ -197,14 +200,15 @@ def get_multiproject_overview(
             "period": kpis["period"],
         })
 
-    # Margem operacional corporativa média ponderada
+    # Margem operacional corporativa ponderada sobre receita líquida agregada
+    margin_base_rev = total_net_revenue if total_net_revenue > 0 else total_revenue
     weighted_margin = (
-        round((total_operating_profit / total_revenue) * 100.0, 2)
-        if total_revenue > 0
+        round((total_operating_profit / margin_base_rev) * 100.0, 2)
+        if margin_base_rev > 0
         else 0.0
     )
 
-    rec_milhoes_total = total_revenue / 1_000_000.0 if total_revenue > 0 else 0.0
+    rec_milhoes_total = margin_base_rev / 1_000_000.0 if margin_base_rev > 0 else 0.0
     corporate_intensity = (
         round(total_emissions / rec_milhoes_total, 4)
         if rec_milhoes_total > 0
@@ -216,6 +220,7 @@ def get_multiproject_overview(
         "projects_with_data_count": real_data_count + estimated_data_count,
         "consolidated_totals": {
             "receita_bruta_total": round(total_revenue, 2),
+            "receita_liquida_total": round(total_net_revenue, 2),
             "lucro_operacional_total": round(total_operating_profit, 2),
             "margem_operacional_ponderada_pct": weighted_margin,
             "emissoes_totais_brutas_tco2e": round(total_emissions, 4),

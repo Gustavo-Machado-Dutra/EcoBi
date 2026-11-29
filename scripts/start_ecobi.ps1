@@ -66,7 +66,7 @@ if (-not (Test-Path $VenvPython)) {
 }
 
 $PythonExe = $VenvPython
-& $PythonExe -c "import sys; exec('try:\n import fastapi, uvicorn, pandas, numpy, sklearn, openpyxl, multipart, psutil, httpx\nexcept Exception:\n sys.exit(1)')" 2>&1 | Out-Null
+& $PythonExe -c "import importlib.util, sys; mods=('fastapi','uvicorn','pandas','numpy','sklearn','openpyxl','multipart','psutil','httpx'); sys.exit(0 if all(importlib.util.find_spec(m) is not None for m in mods) else 1)" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Installing declared dependencies into the project-local .venv..." -ForegroundColor Yellow
     & $PythonExe -m pip install --disable-pip-version-check --no-input -r "$RootDir\requirements.txt"

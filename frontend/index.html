@@ -949,9 +949,29 @@
               <div class="panel-header-actions readiness-badges-row">
                 <span id="dict-ready-financial" class="badge badge-neutral">Financeiro: Aguardando</span>
                 <span id="dict-ready-esg" class="badge badge-neutral">ESG/GHG: Aguardando</span>
+                <span id="dict-ready-ghg" class="badge badge-neutral">GHG Protocol: Aguardando</span>
                 <span id="dict-ready-predictive" class="badge badge-neutral">Preditivo: Aguardando</span>
                 <span id="dict-ready-simulation" class="badge badge-neutral">Simulador: Aguardando</span>
+                <span id="dict-ready-powerbi" class="badge badge-neutral">Power BI: Aguardando</span>
               </div>
+            </div>
+            <div id="dict-table-role-banner" class="alert-banner alert-info table-role-banner" hidden></div>
+            <div id="dict-ambiguities-banner" class="alert-banner alert-warning" hidden></div>
+            <div class="table-responsive">
+              <table class="data-table" aria-label="Prontidão por indicador de negócio">
+                <thead>
+                  <tr>
+                    <th>Indicador</th>
+                    <th>Situação</th>
+                    <th>Colunas de Origem &amp; Observação</th>
+                  </tr>
+                </thead>
+                <tbody id="quality-indicator-readiness-tbody">
+                  <tr>
+                    <td colspan="3" class="empty-cell">Selecione um dataset para avaliar a prontidão por indicador.</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
             <div class="table-responsive">
               <table class="data-table" aria-label="Dicionário de dados e compatibilidade analítica">
@@ -1047,8 +1067,17 @@
                     <option value="">Fatores oficiais registrados no SQLite</option>
                   </select>
                 </div>
+                <div class="form-field">
+                  <label for="esg-emissions-mode">Modo de Apuração GEE</label>
+                  <select id="esg-emissions-mode">
+                    <option value="auto">Automático (priorizar emissões informadas sem dupla contagem)</option>
+                    <option value="reported">Modo 1 — Emissões informadas no dataset</option>
+                    <option value="activity_based">Modo 2 — Recalcular por atividade × fator</option>
+                  </select>
+                </div>
               </div>
 
+              <div id="esg-analysis-summary-bar" class="analysis-summary-bar" hidden></div>
               <div id="esg-unavailable-banner" class="alert-banner alert-warning" hidden></div>
               <div id="esg-analysis-feedback" class="inline-feedback" aria-live="polite"></div>
 
@@ -1069,7 +1098,7 @@
                     <strong id="fin-res-total-cost">R$ --</strong>
                   </div>
                   <div class="mini-kpi">
-                    <span>Lucro / Margem Líquida</span>
+                    <span>Lucro / Margem Operacional</span>
                     <strong id="fin-res-profit">R$ -- (--%)</strong>
                   </div>
                 </div>
@@ -1085,7 +1114,7 @@
                 <div class="scopes-bars-container" id="esg-scopes-bars">
                   <div class="scope-bar-item">
                     <div class="scope-bar-meta">
-                      <span><strong>Escopo 1</strong> — Combustão Direta / Frota Diesel (0,00268 tCO2e/L)</span>
+                      <span id="esg-scope1-meta"><strong>Escopo 1</strong> — Emissões diretas / combustão móvel e estacionária</span>
                       <strong id="esg-res-scope1">-- tCO2e</strong>
                     </div>
                     <div class="progress-track"><div id="esg-bar-scope1" class="progress-fill scope1-fill" style="width: 0%;"></div></div>
@@ -1093,7 +1122,7 @@
 
                   <div class="scope-bar-item">
                     <div class="scope-bar-meta">
-                      <span><strong>Escopo 2</strong> — Energia Elétrica Adquirida SIN (0,0000385 tCO2e/kWh)</span>
+                      <span id="esg-scope2-meta"><strong>Escopo 2</strong> — Energia elétrica adquirida (fator SIN em tCO2/MWh · CO2 da geração elétrica)</span>
                       <strong id="esg-res-scope2">-- tCO2e</strong>
                     </div>
                     <div class="progress-track"><div id="esg-bar-scope2" class="progress-fill scope2-fill" style="width: 0%;"></div></div>
@@ -1101,7 +1130,7 @@
 
                   <div class="scope-bar-item">
                     <div class="scope-bar-meta">
-                      <span><strong>Escopo 3</strong> — Resíduos Não Reciclados &amp; Logística Terceirizada</span>
+                      <span id="esg-scope3-meta"><strong>Escopo 3</strong> — Cadeia de valor, logística e resíduos</span>
                       <strong id="esg-res-scope3">-- tCO2e</strong>
                     </div>
                     <div class="progress-track"><div id="esg-bar-scope3" class="progress-fill scope3-fill" style="width: 0%;"></div></div>
@@ -1111,6 +1140,7 @@
                     <span>Total de Emissões Brutas (Escopos 1 + 2 + 3):</span>
                     <strong id="esg-res-total-gross">-- tCO2e</strong>
                   </div>
+                  <p id="esg-scope2-unit-note" class="credits-note">Nota de unidade: o fator oficial do SIN (MCTI/SIRENE) é expresso em <strong>tCO2/MWh</strong> e considera exclusivamente <strong>CO2 da geração elétrica</strong> (GWP = 1). O inventário GEE consolidado apresenta Escopos 1, 2 e 3 em <strong>tCO2e</strong>.</p>
                 </div>
               </div>
 
@@ -1124,6 +1154,7 @@
                   <strong id="esg-res-credits" class="credits-big-val">-- tCO2e</strong>
                 </div>
                 <p class="credits-note">Conforme diretriz metodológica do GHG Protocol, créditos de carbono adquiridos/aposentados são reportados em conta separada e jamais subtraídos silenciosamente das emissões brutas de Escopos 1, 2 e 3.</p>
+                <p id="esg-credits-ratio-note" class="credits-note" hidden></p>
                 <div class="mini-kpi-grid">
                   <div class="mini-kpi">
                     <span>Taxa de Reciclagem</span>
@@ -1135,13 +1166,21 @@
                   </div>
                   <div class="mini-kpi">
                     <span>Intensidade Energética</span>
-                    <strong id="esg-res-energy-int">-- kWh/un</strong>
+                    <strong id="esg-res-energy-int">-- kWh/mil R$</strong>
                   </div>
                   <div class="mini-kpi">
                     <span>Intensidade de Carbono</span>
                     <strong id="esg-res-carbon-int">-- kg/R$</strong>
                   </div>
                 </div>
+              </div>
+
+              <div class="esg-results-block">
+                <div class="block-heading-row">
+                  <h3 class="block-heading">3. Detalhamento &amp; Proveniência por Indicador</h3>
+                  <span id="esg-ghg-mode-badge" class="badge badge-neutral">Modo: --</span>
+                </div>
+                <div id="esg-indicators-status-list" class="indicators-status-grid" hidden></div>
               </div>
             </article>
 

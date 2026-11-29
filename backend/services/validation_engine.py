@@ -249,6 +249,46 @@ def validate_analysis(
                     "details": "Nenhuma inconsistência estrutural crítica apontada no perfilamento.",
                 })
 
+        # REG-QUAL-04: Integridade temporal e unicidade de períodos operacionais
+        if df is not None and analysis_type in ["financial_esg", "financial", "esg"]:
+            from backend.services import data_quality as dq
+
+            persisted_map_q = db.get_dataset_mapping(dataset_id) if dataset_id else {}
+            col_res_q = dq.resolve_dataset_columns([str(c).strip() for c in df.columns], persisted_map_q)
+            per_col_q = col_res_q.get("canonical_to_source", {}).get("periodo")
+            if per_col_q and per_col_q in df.columns:
+                ser_p = df[per_col_q].dropna().astype(str).str.strip()
+                invalid_p_cnt = sum(
+                    1
+                    for p in ser_p
+                    if not (re.match(r"^\d{4}[-/]\d{1,2}([-/]\d{1,2})?$", p) or pd.notna(pd.to_datetime(p, errors="coerce")))
+                )
+                dup_p_cnt = int(ser_p.duplicated().sum())
+                dup_p_pct = (dup_p_cnt / len(ser_p) * 100.0) if len(ser_p) > 0 else 0.0
+                exact_dups_df = int(df.duplicated().sum())
+                conflicting_periods = max(0, dup_p_cnt - exact_dups_df)
+                if invalid_p_cnt > 0 or conflicting_periods > 0 or dup_p_pct > 5.0:
+                    rules_checked.append({
+                        "rule": "REG-QUAL-04",
+                        "description": "Integridade temporal e unicidade de períodos",
+                        "status": "WARNING",
+                        "details": (
+                            f"Detectados {dup_p_cnt} período(s) duplicado(s) ({dup_p_pct:.1f}%, conflitantes: {conflicting_periods}) "
+                            f"e {invalid_p_cnt} data(s) inválida(s) na coluna '{per_col_q}'."
+                        ),
+                    })
+                    caveats.append(f"Atenção temporal: {dup_p_cnt} períodos duplicados e {invalid_p_cnt} datas inválidas em '{per_col_q}'.")
+                else:
+                    rules_checked.append({
+                        "rule": "REG-QUAL-04",
+                        "description": "Integridade temporal e unicidade de períodos",
+                        "status": "PASSED",
+                        "details": (
+                            f"Períodos em '{per_col_q}' íntegros ({len(ser_p)} registros; "
+                            f"duplicidades exatas <= 5%: {dup_p_cnt})."
+                        ),
+                    })
+
     # ------------------------------------------------------------------------
     # 2. Regras Financeiras e Matemáticas Determinísticas (REG-FIN)
     # ------------------------------------------------------------------------
@@ -258,7 +298,19 @@ def validate_analysis(
 
         # Se houver DataFrame carregado, realiza auditoria independente linha a linha
         if df is not None:
+            from backend.services import data_quality as dq
+
+            persisted_map = db.get_dataset_mapping(dataset_id) if dataset_id else {}
+            col_res = dq.resolve_dataset_columns([str(c).strip() for c in df.columns], persisted_map)
+            canon_to_src = col_res.get("canonical_to_source", {})
+            df_col_lookup = {str(c).strip(): c for c in df.columns}
             cols = {c.lower(): c for c in df.columns}
+
+            def _resolve_df_col(canon: str) -> Optional[str]:
+                src = canon_to_src.get(canon)
+                if src and src in df_col_lookup:
+                    return df_col_lookup[src]
+                return cols.get(canon)
 
             # Verificação de grandezas físicas e receita negativa linha a linha
             neg_revenue_count = 0
@@ -267,17 +319,16 @@ def validate_analysis(
             neg_waste_count = 0
             mass_violation_count = 0
             operating_loss_count = 0
-            identity_divergence_count = 0
 
-            # Mapeamento de colunas conhecidas
-            c_rec_bruta = cols.get("receita_bruta")
-            c_imp = cols.get("impostos_devolucoes")
-            c_custo_fixo = cols.get("custo_fixo")
-            c_custo_var = cols.get("custo_variavel")
-            c_energia = cols.get("energia_kwh")
-            c_comb = cols.get("combustivel_litros")
-            c_res_ger = cols.get("residuos_gerados_kg")
-            c_res_rec = cols.get("residuos_reciclados_kg")
+            # Mapeamento de colunas conhecidas (suporta PascalCase, camelCase, snake_case e mapeamentos salvos)
+            c_rec_bruta = _resolve_df_col("receita_bruta")
+            c_imp = _resolve_df_col("impostos_devolucoes")
+            c_custo_fixo = _resolve_df_col("custo_fixo")
+            c_custo_var = _resolve_df_col("custo_variavel")
+            c_energia = _resolve_df_col("energia_kwh")
+            c_comb = _resolve_df_col("combustivel_litros")
+            c_res_ger = _resolve_df_col("residuos_gerados_kg")
+            c_res_rec = _resolve_df_col("residuos_reciclados_kg")
 
             for idx, row in df.iterrows():
                 rec_b = _parse_numeric_value(row.get(c_rec_bruta)) if c_rec_bruta else np.nan
@@ -406,6 +457,47 @@ def validate_analysis(
                     "details": f"Margem bruta matematicamente consistente (tolerância 1e-3 respeitada).",
                 })
 
+        # REG-FIN-08: Consistência das identidades contábeis operacionais e ausência de divisão por zero
+        r_bruta = _parse_numeric_value(fin_kpis.get("receita_bruta_total"))
+        r_imp = _parse_numeric_value(fin_kpis.get("impostos_devolucoes_total"))
+        r_liq = _parse_numeric_value(fin_kpis.get("receita_liquida_total"))
+        c_fixo = _parse_numeric_value(fin_kpis.get("custo_fixo_total"))
+        c_var = _parse_numeric_value(fin_kpis.get("custo_variavel_total"))
+        c_desp = _parse_numeric_value(fin_kpis.get("despesas_operacionais_total"))
+        c_tot = _parse_numeric_value(fin_kpis.get("custo_total"))
+        l_op = _parse_numeric_value(fin_kpis.get("lucro_operacional_total"))
+        m_pct = _parse_numeric_value(fin_kpis.get("margem_operacional_pct") if fin_kpis.get("margem_operacional_pct") is not None else fin_kpis.get("margem_liquida_pct"))
+
+        fin08_issues: List[str] = []
+        if not np.isnan(r_bruta) and not np.isnan(r_imp) and not np.isnan(r_liq):
+            if abs((r_bruta - r_imp) - r_liq) > 0.05:
+                fin08_issues.append(f"Receita Líquida ({r_liq:.2f}) != Receita Bruta - Impostos ({r_bruta - r_imp:.2f})")
+        if not np.isnan(c_fixo) and not np.isnan(c_var) and not np.isnan(c_tot):
+            exp_ct = c_fixo + c_var + (0.0 if np.isnan(c_desp) else c_desp)
+            if abs(exp_ct - c_tot) > 0.05:
+                fin08_issues.append(f"Custo Total ({c_tot:.2f}) != Custos Fixos + Variáveis + Despesas ({exp_ct:.2f})")
+        if not np.isnan(r_liq) and not np.isnan(c_tot) and not np.isnan(l_op):
+            if abs((r_liq - c_tot) - l_op) > 0.05:
+                fin08_issues.append(f"Lucro Operacional ({l_op:.2f}) != Receita Líquida - Custo Total ({r_liq - c_tot:.2f})")
+        if not np.isnan(r_liq) and r_liq <= 0 and not np.isnan(m_pct):
+            fin08_issues.append(f"Margem percentual ({m_pct:.2f}%) reportada com Receita Líquida <= 0 ({r_liq:.2f})")
+
+        if fin08_issues:
+            rules_checked.append({
+                "rule": "REG-FIN-08",
+                "description": "Identidades contábeis operacionais e denominadores válidos",
+                "status": "FAILED",
+                "details": "; ".join(fin08_issues),
+            })
+            discrepancies.append({"rule": "REG-FIN-08", "issues": fin08_issues})
+        else:
+            rules_checked.append({
+                "rule": "REG-FIN-08",
+                "description": "Identidades contábeis operacionais e denominadores válidos",
+                "status": "PASSED",
+                "details": "Receita líquida, custo total, lucro operacional e denominadores de margem plenamente consistentes.",
+            })
+
         # REG-ESG-01: Segregação obrigatória de Escopos 1, 2 e 3
         s1 = _parse_numeric_value(esg_kpis.get("scope1_co2e_tons"))
         s2 = _parse_numeric_value(esg_kpis.get("scope2_co2e_tons"))
@@ -483,6 +575,7 @@ def validate_analysis(
 
         # REG-ESG-03: Fatores de Emissão Utilizados e Versão Metodológica
         factors_list = result.get("emission_factors_used") or esg_kpis.get("emission_factors_used")
+        ghg_mode = result.get("ghg_calculation_mode") or esg_kpis.get("ghg_calculation_mode")
         methodology_meta = factors_list or result.get("methodology_version") or esg_kpis.get("methodology")
         factors_complete = (
             isinstance(factors_list, list)
@@ -492,7 +585,15 @@ def validate_analysis(
                 for f in factors_list
             )
         )
-        if not methodology_meta or (isinstance(factors_list, list) and not factors_complete):
+        if ghg_mode == "reported" and not factors_complete:
+            rules_checked.append({
+                "rule": "REG-ESG-03",
+                "description": "Documentação e validade dos fatores de emissão",
+                "status": "WARNING",
+                "details": "Emissões GEE importadas diretamente do dataset (Modo 1); sujeitas à validação dos fatores de emissão de origem.",
+            })
+            caveats.append("Emissões GEE importadas do dataset sem metadados explícitos de fator na origem (sujeito à validação).")
+        elif not methodology_meta or (isinstance(factors_list, list) and not factors_complete):
             rules_checked.append({
                 "rule": "REG-ESG-03",
                 "description": "Documentação e validade dos fatores de emissão",
@@ -501,17 +602,34 @@ def validate_analysis(
             })
             caveats.append("Metodologia de fatores de emissão não documentada explicitamente nos metadados.")
         else:
+            uses_annual_fallback = any(
+                isinstance(f, dict)
+                and (bool(f.get("used_annual_fallback")) or str(f.get("granularity", "")) in ("annual_fallback", "mixed"))
+                for f in (factors_list if isinstance(factors_list, list) else [])
+            )
             details_summary = (
                 ", ".join(f"{f.get('scope')}: {f.get('source')} {f.get('version')} ({f.get('unit')})" for f in factors_list)
                 if isinstance(factors_list, list)
                 else str(methodology_meta)
             )
-            rules_checked.append({
-                "rule": "REG-ESG-03",
-                "description": "Documentação e validade dos fatores de emissão",
-                "status": "PASSED",
-                "details": f"Fatores oficiais documentados: {details_summary}",
-            })
+            if uses_annual_fallback:
+                fb_detail = (
+                    f"Alternativa metodológica aplicada no Escopo 2 (fator médio anual do SIN por ausência de série mensal): {details_summary}"
+                )
+                rules_checked.append({
+                    "rule": "REG-ESG-03",
+                    "description": "Documentação e validade dos fatores de emissão",
+                    "status": "WARNING",
+                    "details": fb_detail,
+                })
+                caveats.append(fb_detail)
+            else:
+                rules_checked.append({
+                    "rule": "REG-ESG-03",
+                    "description": "Documentação e validade dos fatores de emissão",
+                    "status": "PASSED",
+                    "details": f"Fatores oficiais documentados: {details_summary}",
+                })
             esg_methodology = {
                 "protocol": "GHG Protocol",
                 "gross_emissions_separated_from_credits": True,
@@ -519,6 +637,101 @@ def validate_analysis(
                 "source": details_summary,
                 "factors": factors_list if isinstance(factors_list, list) else methodology_meta,
             }
+
+        # REG-ESG-04: Consistência de escala (1.000x) entre atividade e emissões reportadas (Escopo 1 e 2)
+        ghg_recon = result.get("ghg_reconciliation") or {}
+        eng_val = _parse_numeric_value(esg_kpis.get("energia_total_kwh"))
+        expected_s2_act = _parse_numeric_value((ghg_recon.get("activity_based") or {}).get("scope2_co2e_tons"))
+        if np.isnan(expected_s2_act) and not np.isnan(eng_val) and eng_val > 0 and isinstance(factors_list, list):
+            for f_item in factors_list:
+                if isinstance(f_item, dict) and ("escopo 2" in str(f_item.get("scope", "")).lower() or "energia" in str(f_item.get("category", "")).lower()):
+                    fv = _parse_numeric_value(f_item.get("factor_value"))
+                    if not np.isnan(fv) and fv > 0:
+                        f_unit = str(f_item.get("unit", "")).lower()
+                        expected_s2_act = (eng_val / 1000.0) * fv if "mwh" in f_unit else eng_val * fv
+                        break
+
+        s2_norm_applied = bool(ghg_recon.get("scope2_unit_normalized") or esg_kpis.get("scope2_unit_normalized"))
+        s1_norm_applied = bool(ghg_recon.get("scope1_unit_normalized"))
+        s2_implied_ratio = (s2 / eng_val) if (not np.isnan(s2) and not np.isnan(eng_val) and eng_val > 0) else np.nan
+        s2_scale_1000x_uncorrected = (
+            not s2_norm_applied
+            and not np.isnan(s2)
+            and (
+                (ghg_mode == "reported" and bool(ghg_recon.get("scope2_unit_scale_anomaly_1000x")))
+                or (not np.isnan(expected_s2_act) and expected_s2_act > 0 and (s2 / expected_s2_act) >= 100.0)
+                or (not np.isnan(s2_implied_ratio) and s2_implied_ratio >= 0.01)
+            )
+        )
+        s1_scale_1000x_uncorrected = (
+            not s1_norm_applied
+            and bool(ghg_recon.get("scope1_unit_scale_anomaly_1000x"))
+        )
+
+        if s2_scale_1000x_uncorrected or s1_scale_1000x_uncorrected:
+            rules_checked.append({
+                "rule": "REG-ESG-04",
+                "description": "Consistência de unidade/escala GHG (kWh/MWh vs tCO2e)",
+                "status": "FAILED",
+                "details": (
+                    f"Divergência crítica de ordem 1.000x sem normalização no Escopo 2/1: "
+                    f"reportado={s2 if not np.isnan(s2) else s1} tCO2e vs esperado por atividade={expected_s2_act if not np.isnan(expected_s2_act) else 'N/D'} tCO2e."
+                ),
+            })
+            discrepancies.append({
+                "rule": "REG-ESG-04",
+                "scope2_reported": None if np.isnan(s2) else s2,
+                "scope2_activity_expected": None if np.isnan(expected_s2_act) else expected_s2_act,
+            })
+        elif s2_norm_applied or s1_norm_applied:
+            norm_msg = (
+                f"Inconsistência original de escala (1.000x) no Escopo 2 corrigida automaticamente para tCO2e "
+                f"(valor consolidado: {s2:.4f} tCO2e; reconciliado com EnergiaKwh * fator tCO2e/kWh)."
+            )
+            rules_checked.append({
+                "rule": "REG-ESG-04",
+                "description": "Consistência de unidade/escala GHG (kWh/MWh vs tCO2e)",
+                "status": "WARNING",
+                "details": norm_msg,
+            })
+            caveats.append(norm_msg)
+        else:
+            rules_checked.append({
+                "rule": "REG-ESG-04",
+                "description": "Consistência de unidade/escala GHG (kWh/MWh vs tCO2e)",
+                "status": "PASSED",
+                "details": "Nenhuma distorção de escala 1.000x detectada entre atividade e emissões reportadas.",
+            })
+
+        # REG-ESG-05: Proveniência metodológica do Escopo 3
+        op_kpis = result.get("operational_kpis", {}) or {}
+        entregas_val = _parse_numeric_value(op_kpis.get("volume_total_entregas_un"))
+        s3_ind_warnings = ((result.get("indicators") or {}).get("scope3_emissions") or {}).get("warnings") or []
+        s3_missing_activity = (
+            not np.isnan(s3)
+            and s3 > 0
+            and ghg_mode == "reported"
+            and (np.isnan(entregas_val) or entregas_val <= 0)
+        )
+        if s3_missing_activity or (s3_ind_warnings and ghg_mode == "reported"):
+            s3_msg = (
+                f"Escopo 3 informado diretamente no dataset ({s3:.4f} tCO2e) sem rastreabilidade positiva de atividade "
+                f"(VolumeTotalEntregasUn={0.0 if np.isnan(entregas_val) else entregas_val:.2f}). Mantido com ressalva metodológica."
+            )
+            rules_checked.append({
+                "rule": "REG-ESG-05",
+                "description": "Proveniência metodológica das emissões de Escopo 3",
+                "status": "WARNING",
+                "details": s3_msg,
+            })
+            caveats.append(s3_msg)
+        else:
+            rules_checked.append({
+                "rule": "REG-ESG-05",
+                "description": "Proveniência metodológica das emissões de Escopo 3",
+                "status": "PASSED",
+                "details": "Escopo 3 rastreado por atividade de origem ou ausente sem inconsistência.",
+            })
 
     # ------------------------------------------------------------------------
     # 3. Regras de Desempenho Preditivo e Ausência de Leakage (REG-PRED)
@@ -663,10 +876,16 @@ def validate_analysis(
     # ------------------------------------------------------------------------
     has_failed = any(r["status"] == "FAILED" for r in rules_checked)
     has_warning = any(r["status"] == "WARNING" for r in rules_checked)
+    has_partial_ind = bool(
+        result.get("analysis_status") == "partial"
+        or (result.get("summary_counts") or {}).get("unavailable", 0) > 0
+    )
+    caveats = list(dict.fromkeys(caveats))
 
     if has_failed:
         final_status = "REJEITADO"
         can_publish = False
+        validation_completeness = "REJEITADA"
         summary = (
             f"Análise REJEITADA pelo Validation Engine: {len(discrepancies)} discrepância(s) crítica(s) "
             f"identificada(s) nas regras de governança e integridade."
@@ -674,6 +893,7 @@ def validate_analysis(
     elif has_warning:
         final_status = "APROVADO_COM_RESSALVAS"
         can_publish = True
+        validation_completeness = "COM_RESSALVAS"
         summary = (
             f"Análise APROVADA COM RESSALVAS: Todos os testes obrigatórios foram superados, "
             f"mas foram registradas {len(caveats)} ressalva(s) metodológica(s) ou de incerteza."
@@ -681,10 +901,15 @@ def validate_analysis(
     else:
         final_status = "APROVADO"
         can_publish = True
+        validation_completeness = "PARCIAL" if has_partial_ind else "COMPLETA"
         summary = (
             f"Análise plenamente APROVADA: 100% das {len(rules_checked)} regras de integridade, matemática, "
             f"causalidade e metodologias oficiais foram validadas com êxito."
         )
+
+    metrics_audited = dict(metrics_audited or {})
+    metrics_audited["caveats"] = caveats
+    metrics_audited["validation_completeness"] = validation_completeness
 
     # 6. Persistência na Tabela `validations` e Trilha `audit_logs`
     validation_record = db.create_validation(
@@ -707,6 +932,7 @@ def validate_analysis(
             "analysis_id": analysis_id,
             "analysis_type": analysis_type,
             "status": final_status,
+            "validation_completeness": validation_completeness,
             "rules_checked_count": len(rules_checked),
             "discrepancies_count": len(discrepancies),
             "can_publish_to_powerbi": can_publish,
@@ -723,6 +949,7 @@ def validate_analysis(
         "analysis_id": analysis_id,
         "project_id": project_id,
         "status": final_status,
+        "validation_completeness": validation_completeness,
         "summary": summary,
         "rules_checked": rules_checked,
         "discrepancies": discrepancies,

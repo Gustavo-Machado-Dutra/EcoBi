@@ -155,8 +155,11 @@
     periodo: "periodo — Período temporal (YYYY-MM / Data)",
     receita_bruta: "receita_bruta — Faturamento bruto (R$)",
     impostos_devolucoes: "impostos_devolucoes — Impostos e devoluções (R$)",
+    receita_liquida: "receita_liquida — Receita líquida (R$)",
     custo_fixo: "custo_fixo — Custos fixos estruturais (R$)",
     custo_variavel: "custo_variavel — Custos variáveis operacionais (R$)",
+    custo_total: "custo_total — Custo total operacional (R$)",
+    lucro_operacional: "lucro_operacional — Lucro operacional (R$)",
     despesas_operacionais: "despesas_operacionais — Despesas operacionais (R$)",
     unidades_vendidas: "unidades_vendidas — Unidades comercializadas (un)",
     quantidade_produzida: "quantidade_produzida — Quantidade produzida (un/t)",
@@ -170,11 +173,73 @@
     materia_prima_kg: "materia_prima_kg — Matéria-prima consumida (kg)",
     residuos_gerados_kg: "residuos_gerados_kg — Resíduos sólidos gerados (kg)",
     residuos_reciclados_kg: "residuos_reciclados_kg — Resíduos reciclados (kg)",
+    residuos_aterro_kg: "residuos_aterro_kg — Resíduos destinados a aterro (kg)",
     devolucoes_logistica_reversa_un: "devolucoes_logistica_reversa_un — Logística reversa (un)",
     volume_total_entregas_un: "volume_total_entregas_un — Total de entregas (un - Escopo 3)",
+    scope1_co2e_tons: "scope1_co2e_tons — Emissões Escopo 1 informadas (tCO2e)",
+    scope2_co2e_tons: "scope2_co2e_tons — Emissões Escopo 2 informadas (tCO2e)",
+    scope3_co2e_tons: "scope3_co2e_tons — Emissões Escopo 3 informadas (tCO2e)",
+    total_gross_emissions_co2e_tons: "total_gross_emissions_co2e_tons — Emissões brutas totais informadas (tCO2e)",
     creditos_carbono_tco2e: "creditos_carbono_tco2e — Créditos de carbono separados (tCO2e)",
     observacoes: "observacoes — Notas e observações operacionais",
   };
+
+  function normalizeColumnHeaderClient(raw) {
+    if (!raw) return "";
+    return String(raw)
+      .replace(/\ufeff/g, "")
+      .trim()
+      .replace(/³|²|₂|₃/g, (m) => ({ "³": "3", "²": "2", "₂": "2", "₃": "3" }[m] || m))
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/t\s*co2\s*e/gi, " tco2e ")
+      .replace(/(?<!t)co2\s*e/gi, " co2e ")
+      .replace(/co2(?!e)/gi, " co2 ")
+      .replace(/kwh/gi, " kwh ")
+      .replace(/mwh/gi, " mwh ")
+      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+      .replace(/[^a-zA-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .replace(/_+/g, "_")
+      .toLowerCase();
+  }
+
+  const CLIENT_EN_CANONICAL_ALIASES = {
+    period: "periodo",
+    gross_revenue: "receita_bruta",
+    taxes_returns: "impostos_devolucoes",
+    net_revenue: "receita_liquida",
+    fixed_cost: "custo_fixo",
+    variable_cost: "custo_variavel",
+    total_cost: "custo_total",
+    operating_profit: "lucro_operacional",
+    operating_expenses: "despesas_operacionais",
+    units_sold: "unidades_vendidas",
+    production_quantity: "quantidade_produzida",
+    energy_kwh: "energia_kwh",
+    water_consumption_m3: "consumo_agua_m3",
+    fuel_liters: "combustivel_litros",
+    waste_generated_kg: "residuos_gerados_kg",
+    waste_recycled_kg: "residuos_reciclados_kg",
+    waste_landfilled_kg: "residuos_aterro_kg",
+    reverse_logistics_returns_units: "devolucoes_logistica_reversa_un",
+    delivered_volume_units: "volume_total_entregas_un",
+    scope1_emissions_tco2e: "scope1_co2e_tons",
+    scope2_emissions_tco2e: "scope2_co2e_tons",
+    scope3_emissions_tco2e: "scope3_co2e_tons",
+    gross_emissions_tco2e: "total_gross_emissions_co2e_tons",
+    carbon_credits_tco2e: "creditos_carbono_tco2e",
+  };
+
+  function resolveClientCanonical(colName) {
+    const autoMap = state.qualityReport?.auto_detected_mappings || {};
+    if (autoMap[colName]) return autoMap[colName];
+    const norm = normalizeColumnHeaderClient(colName);
+    if (CANONICAL_COLUMNS_SPEC[norm]) return norm;
+    if (CLIENT_EN_CANONICAL_ALIASES[norm]) return CLIENT_EN_CANONICAL_ALIASES[norm];
+    return "";
+  }
 
   const OFFICIAL_DAX_MEASURES = [
     { name: "Faturamento Liquido", expression: "SUM(FactOperacoesMensais[ReceitaLiquida])" },
@@ -254,6 +319,20 @@
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
     }).format(num);
+  }
+
+  function formatIndicatorValue(val, unit = "") {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return "Indisponível";
+    if (unit === "BRL") return formatCurrency(num);
+    if (unit === "%") return `${formatNumber(num, 2)}%`;
+    if (unit === "tCO2e") return `${formatNumber(num, 4)} tCO2e`;
+    if (unit === "kg/R$") return `${formatNumber(num, 4)} kg/R$`;
+    if (unit === "kWh" || unit === "L" || unit === "un") {
+      const decimals = Math.abs(num - Math.round(num)) < 1e-6 ? 0 : 2;
+      return `${formatNumber(num, decimals)} ${unit}`.trim();
+    }
+    return `${formatNumber(num, 2)} ${unit || ""}`.trim();
   }
 
   function formatDateShort(isoStr) {
@@ -834,7 +913,11 @@
       if (state.datasets.length > 0) {
         const dsExists = state.datasets.some((d) => (d.id || d.dataset_id) === state.activeDatasetId);
         if (!state.activeDatasetId || !dsExists) {
-          state.activeDatasetId = state.datasets[0].id || state.datasets[0].dataset_id;
+          const preferredOperational = state.datasets.find(
+            (d) => d.table_role && d.table_role.role === "operational_fact"
+          );
+          const chosen = preferredOperational || state.datasets[0];
+          state.activeDatasetId = chosen.id || chosen.dataset_id;
           localStorage.setItem(STORAGE_KEYS.ACTIVE_DATASET_ID, state.activeDatasetId);
         }
       } else {
@@ -974,9 +1057,20 @@
           .map((d) => {
             const id = d.id || d.dataset_id;
             const rows = d.row_count ?? d.total_rows ?? 0;
+            const roleTag = d.table_role?.role === "operational_fact"
+              ? " [Fatos]"
+              : d.table_role?.role === "calendar_dimension"
+              ? " [Calendário]"
+              : d.table_role?.role === "forecast_fact"
+              ? " [Previsões]"
+              : d.table_role?.role === "simulation_fact"
+              ? " [Simulações]"
+              : d.table_role?.role === "validation_dimension"
+              ? " [Validação]"
+              : "";
             return `<option value="${escapeHtml(id)}" ${id === state.activeDatasetId ? "selected" : ""}>${escapeHtml(
               d.filename
-            )} (${rows} linhas)</option>`;
+            )}${escapeHtml(roleTag)} (${rows} linhas)</option>`;
           })
           .join("");
       }
@@ -1568,17 +1662,29 @@
   function renderDictionaryAssessment(assessment) {
     const finBadge = document.getElementById("dict-ready-financial");
     const esgBadge = document.getElementById("dict-ready-esg");
+    const ghgBadge = document.getElementById("dict-ready-ghg");
     const predBadge = document.getElementById("dict-ready-predictive");
     const simBadge = document.getElementById("dict-ready-simulation");
+    const pbiBadge = document.getElementById("dict-ready-powerbi");
+    const roleBanner = document.getElementById("dict-table-role-banner");
+    const ambigBanner = document.getElementById("dict-ambiguities-banner");
+    const indTbody = document.getElementById("quality-indicator-readiness-tbody");
     const tbody = document.getElementById("quality-dictionary-tbody");
 
     if (!assessment) {
       if (finBadge) { finBadge.textContent = "Financeiro: Aguardando"; finBadge.className = "badge badge-neutral"; }
       if (esgBadge) { esgBadge.textContent = "ESG/GHG: Aguardando"; esgBadge.className = "badge badge-neutral"; }
+      if (ghgBadge) { ghgBadge.textContent = "GHG Protocol: Aguardando"; ghgBadge.className = "badge badge-neutral"; }
       if (predBadge) { predBadge.textContent = "Preditivo: Aguardando"; predBadge.className = "badge badge-neutral"; }
       if (simBadge) { simBadge.textContent = "Simulador: Aguardando"; simBadge.className = "badge badge-neutral"; }
+      if (pbiBadge) { pbiBadge.textContent = "Power BI: Aguardando"; pbiBadge.className = "badge badge-neutral"; }
+      if (roleBanner) roleBanner.hidden = true;
+      if (ambigBanner) ambigBanner.hidden = true;
+      if (indTbody) {
+        indTbody.innerHTML = `<tr><td colspan="3" class="empty-cell">Selecione um dataset para avaliar a prontidão por indicador.</td></tr>`;
+      }
       if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Selecione ou importe um dataset para auditar o dicionário de dados.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Selecione ou importe um dataset para auditar o dicionário de dados.</td></tr>`;
       }
       return;
     }
@@ -1587,19 +1693,71 @@
     const applyBadge = (el, label, meta) => {
       if (!el) return;
       const ok = Boolean(meta && meta.ready);
-      el.textContent = `${label}: ${ok ? "Pronto" : "Incompleto"}`;
-      el.className = `badge ${ok ? "badge-approved" : "badge-warning"}`;
+      const partial = Boolean(meta && (meta.partial || meta.needs_validation));
+      const stateLabel = ok ? (partial ? "Pronto (Parcial/Validação)" : "Pronto") : "Indisponível";
+      el.textContent = `${label}: ${stateLabel}`;
+      el.className = `badge ${ok ? (partial ? "badge-warning" : "badge-approved") : "badge-neutral"}`;
       if (meta && meta.reason) el.title = String(meta.reason);
     };
     applyBadge(finBadge, "Financeiro", r.financial);
     applyBadge(esgBadge, "ESG/GHG", r.esg);
+    applyBadge(ghgBadge, "GHG Protocol", r.ghg_protocol);
     applyBadge(predBadge, "Preditivo", r.predictive);
     applyBadge(simBadge, "Simulador", r.simulation);
+    applyBadge(pbiBadge, "Power BI", r.powerbi);
+
+    if (roleBanner) {
+      const role = assessment.table_role;
+      if (role && role.label) {
+        roleBanner.className = `alert-banner ${role.suitable_for_financial_esg ? "alert-info" : "alert-warning"} table-role-banner`;
+        roleBanner.innerHTML = `<strong>Papel da Tabela: ${escapeHtml(role.label)}</strong> — ${escapeHtml(role.description || "")}`;
+        roleBanner.hidden = false;
+      } else {
+        roleBanner.hidden = true;
+      }
+    }
+
+    if (ambigBanner) {
+      const ambigs = Array.isArray(assessment.ambiguities) ? assessment.ambiguities : [];
+      if (ambigs.length > 0) {
+        ambigBanner.innerHTML = `<strong>Ambiguidade de mapeamento detectada (${ambigs.length}):</strong> ${ambigs.map((a) => escapeHtml(a.reason || "")).join(" ")} Confirme na tabela de mapeamento acima.`;
+        ambigBanner.hidden = false;
+      } else {
+        ambigBanner.hidden = true;
+      }
+    }
+
+    if (indTbody) {
+      const indReadiness = Array.isArray(assessment.indicator_readiness) ? assessment.indicator_readiness : [];
+      if (indReadiness.length === 0) {
+        indTbody.innerHTML = `<tr><td colspan="3" class="empty-cell">Sem avaliação granular por indicador.</td></tr>`;
+      } else {
+        indTbody.innerHTML = indReadiness
+          .map((item) => {
+            const code = String(item.status_code || "unavailable");
+            const bClass = code === "ready" ? "badge-approved" : code === "ready_with_validation" ? "badge-warning" : "badge-neutral";
+            const colsTxt = Array.isArray(item.source_columns) && item.source_columns.length > 0
+              ? item.source_columns.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")
+              : Array.isArray(item.missing_columns) && item.missing_columns.length > 0
+              ? `Ausente: <code>${escapeHtml(item.missing_columns.join(", "))}</code>`
+              : "Coluna necessária ausente";
+            const detailTxt = item.detail ? ` · ${escapeHtml(item.detail)}` : "";
+            return `
+              <tr>
+                <td><strong>${escapeHtml(item.indicator || "")}</strong></td>
+                <td><span class="badge ${bClass}">${escapeHtml(item.status || "Indisponível")}</span></td>
+                <td><small>${colsTxt}${detailTxt}</small></td>
+              </tr>
+            `;
+          })
+          .join("");
+      }
+    }
 
     const fields = Array.isArray(assessment.fields) ? assessment.fields : [];
     if (!tbody) return;
     if (fields.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Nenhum campo do dicionário avaliado neste dataset.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Nenhum campo do dicionário avaliado neste dataset.</td></tr>`;
       return;
     }
 
@@ -1623,16 +1781,15 @@
             : statusCode === "TIPO_INCOMPATIVEL"
             ? "Tipo incompatível"
             : "Ausente";
-        const typeNote =
-          item.mapped_column && item.detected_type
-            ? ` (${item.detected_type}, ${formatNumber(item.null_pct ?? 0, 1)}% nulos)`
-            : "";
+        const nullPctText = item.mapped_column ? `${formatNumber(item.null_pct ?? 0, 1)}%` : "—";
         return `
           <tr>
             <td><strong>${escapeHtml(item.label || item.expected_field)}</strong><br><small class="field-help">${escapeHtml(item.expected_field)} (${escapeHtml(item.domain || "geral")})</small></td>
-            <td><code class="hash-code">${escapeHtml(mappedCol)}</code><small class="field-help">${escapeHtml(typeNote)}</small></td>
+            <td><code class="hash-code">${escapeHtml(mappedCol)}</code></td>
+            <td><small>${escapeHtml(item.detected_type || "ausente")}</small></td>
+            <td><small>${escapeHtml(item.unit || "—")}</small></td>
+            <td><small>${escapeHtml(nullPctText)}</small></td>
             <td><span class="badge ${badgeClass}">${escapeHtml(statusLabel)}</span></td>
-            <td><small>${escapeHtml(item.description || "Indicador calculado quando a coluna estiver presente.")}</small></td>
           </tr>
         `;
       })
@@ -1817,7 +1974,8 @@
         const guessedCanon =
           existingMappings[colName] ||
           col.canonical_mapping ||
-          (CANONICAL_COLUMNS_SPEC[colName.toLowerCase()] ? colName.toLowerCase() : "");
+          resolveClientCanonical(colName) ||
+          "";
 
         const optionsHtml = [
           `<option value="">-- Ignorar / Não Mapeado --</option>`,
@@ -1921,6 +2079,7 @@
         document.getElementById("esg-factor-source")?.value ||
         state.emissionFactors?.[0]?.source ||
         undefined;
+      const emissionsMode = document.getElementById("esg-emissions-mode")?.value || "auto";
 
       setInlineFeedback("esg-analysis-feedback", "Executando cálculo determinístico via Python/Pandas...");
 
@@ -1928,6 +2087,7 @@
         dataset_id: state.activeDatasetId,
         period_start: periodStart,
         period_end: periodEnd,
+        emissions_mode: emissionsMode,
       };
       if (factorSource) payload.emission_factor_source = factorSource;
 
@@ -1951,13 +2111,15 @@
       await loadValidations(true);
 
       const unavailCount = Array.isArray(res.unavailable_indicators) ? res.unavailable_indicators.length : 0;
+      const calcCount = res.summary_counts?.calculated ?? null;
+      const isPartial = res.analysis_status === "partial" || unavailCount > 0;
       setInlineFeedback(
         "esg-analysis-feedback",
-        unavailCount > 0
-          ? `Cálculo concluído (ID: ${res.analysis_id || res.id || "auditado"}) com ${unavailCount} indicador(es) indisponível(is) por colunas ausentes.`
+        isPartial
+          ? `Análise parcial concluída (${calcCount !== null ? `${calcCount} calculado(s), ` : ""}${unavailCount} indisponível(is) por ausência de dados específicos).`
           : `Cálculo determinístico concluído (ID: ${res.analysis_id || res.id || "auditado"}). Escopos 1, 2 e 3 segregados de créditos de carbono.`
       );
-      showToast("Análise Financeira & ESG calculada e validada com sucesso!");
+      showToast(isPartial ? "Análise parcial concluída com aproveitamento máximo dos dados!" : "Análise Financeira & ESG calculada e validada com sucesso!");
       return res;
     } catch (err) {
       setInlineFeedback("esg-analysis-feedback", `Erro no cálculo Financeiro/ESG: ${err.message}`, true);
@@ -1977,13 +2139,14 @@
     const netRev = fin.receita_liquida_total ?? fin.total_revenue;
     const totalCost = fin.custo_total ?? fin.total_cost;
     const profit = fin.lucro_operacional_total ?? fin.gross_margin;
-    const marginPct = fin.margem_liquida_pct ?? fin.gross_margin_percentage;
+    const marginPct = fin.margem_operacional_pct ?? fin.margem_liquida_pct ?? fin.gross_margin_percentage;
 
     const sc1 = esg.scope1_co2e_tons;
     const sc2 = esg.scope2_co2e_tons;
     const sc3 = esg.scope3_co2e_tons;
     const totalGross = esg.total_gross_emissions_co2e_tons ?? esg.total_emissions_co2e_tons;
     const credits = esg.carbon_credits_acquired_tco2e ?? esg.creditos_carbono_tco2e;
+    const creditsRatioPct = esg.credits_to_gross_emissions_ratio_pct;
     const recPct = esg.taxa_reciclagem_pct;
     const revLogPct = op.taxa_logistica_reversa_pct;
     const engInt = esg.intensidade_energetica_kwh_por_mil_brl;
@@ -2000,9 +2163,53 @@
     if (elProfit) {
       elProfit.textContent = isNum(profit)
         ? isNum(marginPct)
-          ? `${formatCurrency(Number(profit))} (${formatNumber(Number(marginPct), 1)}%)`
+          ? `${formatCurrency(Number(profit))} (${formatNumber(Number(marginPct), 2)}%)`
           : formatCurrency(Number(profit))
         : "Indisponível";
+    }
+
+    const invList = Array.isArray(res.ghg_inventory) ? res.ghg_inventory : [];
+    const findInv = (label) => invList.find((item) => String(item.scope || "").toLowerCase() === label.toLowerCase()) || null;
+    const inv1 = findInv("Escopo 1");
+    const inv2 = findInv("Escopo 2");
+    const inv3 = findInv("Escopo 3");
+    const scope1MetaEl = document.getElementById("esg-scope1-meta");
+    const scope2MetaEl = document.getElementById("esg-scope2-meta");
+    const scope3MetaEl = document.getElementById("esg-scope3-meta");
+    const describeScope = (baseLabel, inv) => {
+      if (!inv) return baseLabel;
+      if (isNum(inv.factor_value) && inv.factor_unit) {
+        const fv = Number(inv.factor_value);
+        const isMwh = String(inv.factor_unit).toLowerCase().includes("mwh");
+        const factorFmt = isMwh
+          ? formatNumber(fv, 4)
+          : fv < 0.001
+          ? fv.toFixed(7).replace(".", ",")
+          : fv.toFixed(5).replace(".", ",");
+        const granNote =
+          inv.granularity === "annual_fallback" || inv.granularity === "mixed"
+            ? " · SIN anual (ressalva)"
+            : inv.granularity === "monthly"
+            ? " · SIN mensal MCTI"
+            : "";
+        const co2OnlyNote = String(inv.factor_unit).toLowerCase().startsWith("tco2/")
+          ? " · CO2 da geração elétrica"
+          : "";
+        const modeTag = inv.normalized_from_1000x
+          ? `recalculado SIN · ref. ${factorFmt} ${inv.factor_unit}${co2OnlyNote}${granNote}`
+          : `${factorFmt} ${inv.factor_unit}${co2OnlyNote}${granNote}`;
+        return `${baseLabel} (${modeTag})`;
+      }
+      if (String(inv.origin || "").startsWith("dataset_direct")) {
+        return `${baseLabel} (informado no dataset)`;
+      }
+      return baseLabel;
+    };
+    if (scope1MetaEl) scope1MetaEl.innerHTML = `<strong>Escopo 1</strong> — ${escapeHtml(describeScope("Combustão direta e frota", inv1))}`;
+    if (scope2MetaEl) scope2MetaEl.innerHTML = `<strong>Escopo 2</strong> — ${escapeHtml(describeScope("Energia elétrica adquirida", inv2))}`;
+    if (scope3MetaEl) {
+      const s3Caveat = inv3 && inv3.methodological_caveat ? "cadeia de valor (informado com ressalva metodológica)" : "cadeia de valor, logística e resíduos";
+      scope3MetaEl.innerHTML = `<strong>Escopo 3</strong> — ${escapeHtml(describeScope(s3Caveat, inv3))}`;
     }
 
     const elSc1 = document.getElementById("esg-res-scope1");
@@ -2017,27 +2224,37 @@
     const fmtScope = (v) =>
       isNum(v)
         ? denom > 0
-          ? `${formatNumber(Number(v), 3)} tCO2e (${formatNumber((Number(v) / denom) * 100, 1)}%)`
-          : `${formatNumber(Number(v), 3)} tCO2e`
+          ? `${formatNumber(Number(v), 4)} tCO2e (${formatNumber((Number(v) / denom) * 100, 2)}%)`
+          : `${formatNumber(Number(v), 4)} tCO2e`
         : "Indisponível";
 
     if (elSc1) elSc1.textContent = fmtScope(sc1);
     if (elSc2) elSc2.textContent = fmtScope(sc2);
     if (elSc3) elSc3.textContent = fmtScope(sc3);
-    if (elTot) elTot.textContent = isNum(totalGross) ? `${formatNumber(Number(totalGross), 3)} tCO2e` : "Indisponível";
+    if (elTot) elTot.textContent = isNum(totalGross) ? `${formatNumber(Number(totalGross), 4)} tCO2e` : "Indisponível";
 
     if (bar1) bar1.style.width = isNum(sc1) && denom > 0 ? `${Math.min(100, (Number(sc1) / denom) * 100)}%` : "0%";
     if (bar2) bar2.style.width = isNum(sc2) && denom > 0 ? `${Math.min(100, (Number(sc2) / denom) * 100)}%` : "0%";
     if (bar3) bar3.style.width = isNum(sc3) && denom > 0 ? `${Math.min(100, (Number(sc3) / denom) * 100)}%` : "0%";
 
     const elCred = document.getElementById("esg-res-credits");
+    const elCredRatio = document.getElementById("esg-credits-ratio-note");
     const elRec = document.getElementById("esg-res-recycling");
     const elRev = document.getElementById("esg-res-rev-logistics");
     const elEngInt = document.getElementById("esg-res-energy-int");
     const elCarbInt = document.getElementById("esg-res-carbon-int");
 
-    if (elCred) elCred.textContent = isNum(credits) ? `${formatNumber(Number(credits), 2)} tCO2e` : "Indisponível";
-    if (elRec) elRec.textContent = isNum(recPct) ? `${formatNumber(Number(recPct), 1)}%` : "Indisponível";
+    if (elCred) elCred.textContent = isNum(credits) ? `${formatNumber(Number(credits), 4)} tCO2e` : "Indisponível";
+    if (elCredRatio) {
+      if (isNum(creditsRatioPct)) {
+        elCredRatio.textContent = `Proporção informativa (Créditos / Emissões Brutas): ${formatNumber(Number(creditsRatioPct), 2)}% — dado comparativo, sem abatimento ou alegação de neutralidade.`;
+        elCredRatio.hidden = false;
+      } else {
+        elCredRatio.textContent = "";
+        elCredRatio.hidden = true;
+      }
+    }
+    if (elRec) elRec.textContent = isNum(recPct) ? `${formatNumber(Number(recPct), 2)}%` : "Indisponível";
     if (elRev) elRev.textContent = isNum(revLogPct) ? `${formatNumber(Number(revLogPct), 2)}%` : "Indisponível";
     if (elEngInt) elEngInt.textContent = isNum(engInt) ? `${formatNumber(Number(engInt), 2)} kWh/mil R$` : "Indisponível";
     if (elCarbInt) elCarbInt.textContent = isNum(carbInt) ? `${formatNumber(Number(carbInt), 4)} kg/R$` : "Indisponível";
@@ -2046,10 +2263,11 @@
     if (unavailBanner) {
       const unavailList = Array.isArray(res.unavailable_indicators) ? res.unavailable_indicators : [];
       const limitations = Array.isArray(res.limitations) ? res.limitations : [];
-      if (unavailList.length > 0 || limitations.length > 0) {
+      const warningsList = Array.isArray(res.warnings) ? res.warnings : [];
+      if (unavailList.length > 0 || limitations.length > 0 || warningsList.length > 0) {
         const names = unavailList
           .slice(0, 6)
-          .map((item) => (typeof item === "string" ? item : item.indicator || item.name || ""))
+          .map((item) => (typeof item === "string" ? item : item.name || item.indicator || ""))
           .filter(Boolean);
         const parts = [];
         if (names.length > 0) {
@@ -2057,6 +2275,9 @@
         }
         if (limitations.length > 0) {
           parts.push(escapeHtml(limitations.slice(0, 2).join(" ")));
+        }
+        if (warningsList.length > 0) {
+          parts.push(`<strong>Ressalvas:</strong> ${escapeHtml(warningsList.slice(0, 2).join(" "))}`);
         }
         unavailBanner.innerHTML = parts.join(" ");
         unavailBanner.hidden = false;
@@ -2066,10 +2287,110 @@
       }
     }
 
+    const summaryBar = document.getElementById("esg-analysis-summary-bar");
+    if (summaryBar) {
+      const counts = res.summary_counts || {};
+      const periodObj = res.period || res.traceability?.period_analyzed || {};
+      const periodTxt = periodObj.start && periodObj.end ? `${periodObj.start} a ${periodObj.end}` : "--";
+      const srcName = res.source_dataset || res.traceability?.dataset_filename || "--";
+      const recUsed = res.records_used ?? res.records_count ?? "--";
+      const statusBadgeCls = res.analysis_status === "complete" ? "badge-approved" : "badge-warning";
+      const statusTxt = res.analysis_status === "complete" ? "Análise Completa" : "Análise Parcial";
+      summaryBar.innerHTML = `
+        <div>
+          <span class="badge ${statusBadgeCls}">${escapeHtml(statusTxt)}</span>
+          <strong>Calculados: ${escapeHtml(counts.calculated ?? "--")}</strong> ·
+          <span>Indisponíveis: ${escapeHtml((counts.unavailable ?? 0) + (counts.incomplete ?? 0))}</span> ·
+          <span>Ressalvas: ${escapeHtml(counts.with_warnings ?? (res.warnings?.length || 0))}</span>
+        </div>
+        <div class="analysis-summary-meta">
+          <span>Fonte: ${escapeHtml(srcName)}</span>
+          <span>Período: ${escapeHtml(periodTxt)}</span>
+          <span>Registros: ${escapeHtml(recUsed)}</span>
+        </div>
+      `;
+      summaryBar.hidden = false;
+    }
+
+    const modeBadge = document.getElementById("esg-ghg-mode-badge");
+    if (modeBadge) {
+      const mode = res.ghg_calculation_mode || esg.ghg_calculation_mode || "activity_based";
+      modeBadge.textContent = mode === "reported"
+        ? "Modo 1: Emissões informadas"
+        : "Modo 2: Atividade × Fator";
+      modeBadge.className = `badge ${mode === "reported" ? "badge-warning" : "badge-mint"}`;
+    }
+
+    const indicatorsContainer = document.getElementById("esg-indicators-status-list");
+    if (indicatorsContainer) {
+      const indMap = res.indicators || {};
+      const entries = Object.values(indMap);
+      if (entries.length === 0) {
+        indicatorsContainer.innerHTML = "";
+        indicatorsContainer.hidden = true;
+      } else {
+        indicatorsContainer.innerHTML = entries
+          .map((ind) => {
+            const st = String(ind.status || "unavailable");
+            const hasWarn = Array.isArray(ind.warnings) && ind.warnings.length > 0;
+            const badgeCls =
+              st === "calculated"
+                ? hasWarn
+                  ? "badge-warning"
+                  : "badge-approved"
+                : st === "incomplete"
+                ? "badge-warning"
+                : st === "invalid"
+                ? "badge-rejected"
+                : "badge-neutral";
+            const badgeText =
+              st === "calculated"
+                ? hasWarn
+                  ? "Calculado com ressalva"
+                  : "Calculado"
+                : st === "incomplete"
+                ? "Calculado com ressalva"
+                : st === "pending_validation"
+                ? "Pendente de validação"
+                : st === "invalid"
+                ? "Inválido"
+                : "Indisponível";
+
+            const valTxt = st === "calculated" && isNum(ind.value)
+              ? formatIndicatorValue(Number(ind.value), ind.unit || "")
+              : "Indisponível";
+
+            const srcCols = Array.isArray(ind.source_columns) && ind.source_columns.length > 0
+              ? `Colunas de origem: ${ind.source_columns.join(", ")}`
+              : ind.reason || "Coluna necessária ausente.";
+            const formulaTxt = ind.formula ? `Fórmula: ${ind.formula}` : "";
+            const warnNote = hasWarn ? `Ressalva: ${ind.warnings.join(" | ")}` : "";
+            return `
+              <div class="indicator-status-card ${st === "calculated" ? "" : "is-unavailable"}">
+                <div class="indicator-status-head">
+                  <strong>${escapeHtml(ind.name || ind.id)}</strong>
+                  <span class="badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+                </div>
+                <div class="indicator-status-value">${escapeHtml(valTxt)}</div>
+                ${warnNote ? `<div class="indicator-provenance">${escapeHtml(warnNote)}</div>` : ""}
+                <details class="indicator-provenance-details">
+                  <summary>Proveniência e fórmula</summary>
+                  <div class="indicator-provenance">
+                    ${escapeHtml(srcCols)}${formulaTxt ? ` · ${escapeHtml(formulaTxt)}` : ""}
+                  </div>
+                </details>
+              </div>
+            `;
+          })
+          .join("");
+        indicatorsContainer.hidden = false;
+      }
+    }
+
     const stepAst = document.getElementById("step-status-assistant");
     if (stepAst) {
       stepAst.textContent = isNum(totalGross)
-        ? `${formatNumber(Number(totalGross), 1)} tCO2e bruto`
+        ? `${formatNumber(Number(totalGross), 4)} tCO2e bruto`
         : isNum(netRev)
         ? "Financeiro OK (ESG N/D)"
         : "Concluído";
@@ -3139,6 +3460,7 @@
               </div>
               <div class="panel-header-badges">
                 <span class="badge ${badgeClass}">${escapeHtml(status)}</span>
+                ${v.validation_completeness ? `<span class="badge badge-neutral">${escapeHtml(v.validation_completeness)}</span>` : ""}
                 <span class="badge ${isRej ? "badge-rejected" : "badge-mint"}">
                   ${isRej ? "BLOQUEADO PARA POWER BI" : "AUTORIZADO PARA POWER BI"}
                 </span>
@@ -3526,7 +3848,7 @@
     const toOptNum = (v) => (v !== null && v !== undefined && v !== "" ? Number(v) : NaN);
     const grossRevenue = toOptNum(fin.receita_bruta_total ?? fin.total_revenue);
     const netRevenue = toOptNum(fin.receita_liquida_total);
-    const marginPct = toOptNum(fin.margem_liquida_pct ?? fin.gross_margin_percentage);
+    const marginPct = toOptNum(fin.margem_operacional_pct ?? fin.margem_liquida_pct ?? fin.gross_margin_percentage);
     const totalCost = toOptNum(fin.custo_total ?? fin.total_cost);
     const grossEmissions = toOptNum(esg.total_gross_emissions_co2e_tons ?? esg.total_emissions_co2e_tons);
     const credits = toOptNum(esg.carbon_credits_acquired_tco2e);
@@ -3546,15 +3868,15 @@
     if (netRevenueElement) netRevenueElement.textContent = Number.isFinite(netRevenue) ? formatCurrency(netRevenue) : "R$ —";
     if (revenueSubElement) {
       revenueSubElement.textContent = Number.isFinite(netRevenue)
-        ? `Margem líquida: ${Number.isFinite(marginPct) ? `${formatNumber(marginPct, 1)}%` : "Indisponível"}`
+        ? `Margem operacional: ${Number.isFinite(marginPct) ? `${formatNumber(marginPct, 2)}%` : "Indisponível"}`
         : "Seus indicadores aparecerão aqui após a importação e análise dos dados.";
     }
-    if (marginElement) marginElement.textContent = Number.isFinite(marginPct) ? `${formatNumber(marginPct, 1)}%` : "—%";
+    if (marginElement) marginElement.textContent = Number.isFinite(marginPct) ? `${formatNumber(marginPct, 2)}%` : "—%";
     if (costSubElement) costSubElement.textContent = Number.isFinite(totalCost) ? `Custos totais: ${formatCurrency(totalCost)}` : "Custos indisponíveis";
-    if (emissionsElement) emissionsElement.textContent = Number.isFinite(grossEmissions) ? `${formatNumber(grossEmissions, 2)} tCO2e` : "— tCO2e";
+    if (emissionsElement) emissionsElement.textContent = Number.isFinite(grossEmissions) ? `${formatNumber(grossEmissions, 4)} tCO2e` : "— tCO2e";
     if (creditsSubElement) {
       creditsSubElement.textContent = Number.isFinite(credits)
-        ? `Créditos separados (não abatidos): ${formatNumber(credits, 2)} tCO2e`
+        ? `Créditos separados (não abatidos): ${formatNumber(credits, 4)} tCO2e`
         : state.financialEsgAnalysis
         ? "Créditos separados: Indisponível"
         : "Créditos separados (não abatidos): — tCO2e";
@@ -3731,7 +4053,7 @@
         visibleRows += 1;
         const amount = row.querySelector("strong");
         const bar = row.querySelector(".metric-bar-fill");
-        if (amount) amount.textContent = `${formatNumber(value, 2)} tCO2e`;
+        if (amount) amount.textContent = `${formatNumber(value, 4)} tCO2e`;
         if (bar) bar.style.width = `${maximum ? Math.min(Math.abs(value) / maximum * 100, 100) : 0}%`;
       });
       let empty = container.querySelector(".dashboard-chart-empty");
@@ -3749,7 +4071,7 @@
     const creditsElement = document.getElementById("dash-carbon-credits");
     if (creditsElement) {
       if (credits !== null && credits !== undefined && credits !== "" && Number.isFinite(Number(credits))) {
-        creditsElement.textContent = `Créditos de carbono adquiridos (em bloco independente): ${formatNumber(Number(credits), 2)} tCO2e`;
+        creditsElement.textContent = `Créditos de carbono adquiridos (em bloco independente): ${formatNumber(Number(credits), 4)} tCO2e`;
       } else {
         creditsElement.textContent = state.financialEsgAnalysis
           ? "Créditos de carbono adquiridos (bloco independente): Indisponível"
@@ -4400,9 +4722,10 @@
 
     document.getElementById("btn-auto-map-columns")?.addEventListener("click", () => {
       document.querySelectorAll(".canonical-map-select").forEach((sel) => {
-        const orig = (sel.getAttribute("data-orig-col") || "").toLowerCase().trim();
-        if (CANONICAL_COLUMNS_SPEC[orig]) {
-          sel.value = orig;
+        const orig = (sel.getAttribute("data-orig-col") || "").trim();
+        const resolved = resolveClientCanonical(orig);
+        if (resolved) {
+          sel.value = resolved;
         }
       });
       setInlineFeedback("quality-mapping-feedback", "Colunas associadas automaticamente ao schema canônico EcoBI.");

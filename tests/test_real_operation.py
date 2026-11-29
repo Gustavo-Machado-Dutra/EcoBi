@@ -139,8 +139,8 @@ def test_environmental_metrics_water_raw_materials_direct_tkm_and_credit_isolati
     project_id = _create_project(client, auth_headers, "Industria Limpa S.A.")
     csv_data = (
         "periodo,receita_bruta,impostos_devolucoes,custo_fixo,custo_variavel,energia_kwh,combustivel_litros,consumo_agua_m3,materia_prima_kg,transporte_tkm,residuos_gerados_kg,residuos_reciclados_kg,creditos_carbono_tco2e\n"
-        "2026-01,200000,20000,40000,50000,10000,500,120,2500,4000,600,450,5.0\n"
-        "2026-02,220000,22000,40000,55000,12000,600,130,2700,5000,700,560,6.0\n"
+        "2025-01,200000,20000,40000,50000,10000,500,120,2500,4000,600,450,5.0\n"
+        "2025-02,220000,22000,40000,55000,12000,600,130,2700,5000,700,560,6.0\n"
     )
     uploaded = _upload_csv(client, auth_headers, project_id, "industrial_esg.csv", csv_data)
     dataset_id = uploaded["dataset"]["id"]
@@ -214,8 +214,8 @@ def test_simulation_snapshot_water_waste_and_scenario_history_endpoint(
     project_id = _create_project(client, auth_headers, "Simulador Real Ltda")
     csv_data = (
         "periodo,receita_bruta,custo_fixo,custo_variavel,energia_kwh,combustivel_litros,consumo_agua_m3,residuos_gerados_kg,residuos_reciclados_kg\n"
-        "2026-01,100000,20000,30000,5000,200,100,400,200\n"
-        "2026-02,110000,20000,32000,5200,210,110,420,210\n"
+        "2025-01,100000,20000,30000,5000,200,100,400,200\n"
+        "2025-02,110000,20000,32000,5200,210,110,420,210\n"
     )
     ds_id = _upload_csv(client, auth_headers, project_id, "sim_base.csv", csv_data)["dataset"]["id"]
     base = client.post(

@@ -252,8 +252,10 @@ def _build_model_bim(slug: str, data_dir: Optional[Path] = None) -> Dict[str, An
                 {
                     "name": "FactPrevisoes",
                     "columns": [
+                        {"name": "IdAnalise", "dataType": "string", "sourceColumn": "IdAnalise"},
                         {"name": "Periodo", "dataType": "string", "sourceColumn": "Periodo"},
                         {"name": "Target", "dataType": "string", "sourceColumn": "Target"},
+                        {"name": "Modelo", "dataType": "string", "sourceColumn": "Modelo"},
                         {"name": "ValorPrevisto", "dataType": "double", "sourceColumn": "ValorPrevisto"},
                         {"name": "LimiteInferior90", "dataType": "double", "sourceColumn": "LimiteInferior90"},
                         {"name": "LimiteSuperior90", "dataType": "double", "sourceColumn": "LimiteSuperior90"},
@@ -796,7 +798,11 @@ def generate_pbip_project(
                     "CombustivelLitros": _nz(m.get("combustivel_litros")),
                     "ResiduosGeradosKg": _nz(m.get("residuos_gerados_kg")),
                     "ResiduosRecicladosKg": _nz(m.get("residuos_reciclados_kg")),
-                    "ResiduosAterroKg": max(0.0, _nz(m.get("residuos_gerados_kg")) - _nz(m.get("residuos_reciclados_kg"))),
+                    "ResiduosAterroKg": (
+                        _nz(m.get("residuos_aterro_kg"))
+                        if m.get("residuos_aterro_kg") is not None
+                        else max(0.0, _nz(m.get("residuos_gerados_kg")) - _nz(m.get("residuos_reciclados_kg")))
+                    ),
                     "DevolucoesLogisticaReversaUn": _nz(m.get("devolucoes_logistica_reversa_un")),
                     "VolumeTotalEntregasUn": _nz(m.get("volume_total_entregas_un")),
                     "Scope1CO2eTons": _nz(m.get("scope1_co2e_tons")),
@@ -861,10 +867,13 @@ def generate_pbip_project(
             metrics = res_data.get("metrics", {})
             w_mod = float(metrics.get("model_wape", 0.0))
             w_base = float(metrics.get("baseline_wape", 0.0))
+            model_used = str(res_data.get("model_used") or an.get("model_name") or "predictive_engine")
             for f_item in res_data.get("forecast", []):
                 predictive_rows.append({
+                    "IdAnalise": aid,
                     "Periodo": str(f_item.get("period", "")),
                     "Target": str(res_data.get("target_column", "Receita")),
+                    "Modelo": model_used,
                     "ValorPrevisto": float(f_item.get("predicted_value", 0.0)),
                     "LimiteInferior90": float(f_item.get("ci_lower_90", 0.0)),
                     "LimiteSuperior90": float(f_item.get("ci_upper_90", 0.0)),
@@ -883,6 +892,32 @@ def generate_pbip_project(
         elif isinstance(val.get("rules_json"), list):
             rules_list = val["rules_json"]
 
+        metrics_obj = {}
+        if isinstance(val.get("metrics_json"), str):
+            try:
+                metrics_obj = json.loads(val["metrics_json"])
+            except Exception:
+                metrics_obj = {}
+        elif isinstance(val.get("metrics_json"), dict):
+            metrics_obj = val["metrics_json"]
+
+        disc_list = []
+        if isinstance(val.get("discrepancies_json"), str):
+            try:
+                disc_list = json.loads(val["discrepancies_json"])
+            except Exception:
+                disc_list = []
+        elif isinstance(val.get("discrepancies_json"), list):
+            disc_list = val["discrepancies_json"]
+
+        caveats_list = metrics_obj.get("caveats", []) if isinstance(metrics_obj, dict) else []
+        ressalvas_parts: List[str] = []
+        if isinstance(disc_list, list) and disc_list:
+            ressalvas_parts.append(f"Discrepâncias: {json.dumps(disc_list, ensure_ascii=False)}")
+        if isinstance(caveats_list, list) and caveats_list:
+            ressalvas_parts.append(" | ".join(str(c) for c in caveats_list if str(c).strip()))
+        ressalvas_str = " ; ".join(ressalvas_parts) if ressalvas_parts else "Nenhuma"
+
         total_rules = len(rules_list)
         passed_rules = sum(1 for r in rules_list if r.get("status") in ("PASSED", "PASSOU", "OK"))
 
@@ -892,7 +927,7 @@ def generate_pbip_project(
             "DataValidacao": str(val.get("created_at", "")),
             "TotalRegras": total_rules,
             "RegrasAprovadas": passed_rules,
-            "Ressalvas": str(val.get("discrepancies_json", "Nenhuma")),
+            "Ressalvas": ressalvas_str,
         })
 
     if monthly_rows:
@@ -964,7 +999,7 @@ def generate_pbip_project(
     _write_csv(
         data_dir / "FactPrevisoes.csv",
         predictive_rows,
-        ["Periodo", "Target", "ValorPrevisto", "LimiteInferior90", "LimiteSuperior90", "WAPE_Modelo", "WAPE_Baseline"],
+        ["IdAnalise", "Periodo", "Target", "Modelo", "ValorPrevisto", "LimiteInferior90", "LimiteSuperior90", "WAPE_Modelo", "WAPE_Baseline"],
     )
 
     _write_csv(
