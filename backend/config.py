@@ -81,6 +81,37 @@ MAX_RAM_MB: float = float(os.getenv("ECOBI_MAX_RAM_MB", "8192.0"))
 WARNING_RAM_MB: float = float(os.getenv("ECOBI_WARNING_RAM_MB", "7168.0"))
 CSV_CHUNK_SIZE: int = int(os.getenv("ECOBI_CSV_CHUNK_SIZE", "10000"))
 
+# ============================================================================
+# Política de Upload e Ingestão em Lote
+# ============================================================================
+
+ALLOWED_DATASET_EXTENSIONS: tuple[str, ...] = (".csv", ".xlsx")
+MAX_UPLOAD_FILE_SIZE_MB: int = int(os.getenv("ECOBI_MAX_UPLOAD_FILE_SIZE_MB", "50"))
+MAX_BATCH_UPLOAD_FILES: int = int(os.getenv("ECOBI_MAX_BATCH_UPLOAD_FILES", "20"))
+MAX_UPLOAD_CONCURRENCY: int = max(1, min(4, int(os.getenv("ECOBI_MAX_UPLOAD_CONCURRENCY", "2"))))
+MAX_XLSX_UNCOMPRESSED_BYTES: int = int(os.getenv("ECOBI_MAX_XLSX_UNCOMPRESSED_BYTES", str(200 * 1024 * 1024)))
+MAX_XLSX_ZIP_ENTRIES: int = int(os.getenv("ECOBI_MAX_XLSX_ZIP_ENTRIES", "500"))
+MAX_XLSX_COMPRESSION_RATIO: float = float(os.getenv("ECOBI_MAX_XLSX_COMPRESSION_RATIO", "100.0"))
+
+
+def get_max_upload_file_bytes() -> int:
+    """Retorna o limite máximo por arquivo em bytes de forma dinâmica."""
+    return max(1, int(MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024))
+
+
+def get_import_policy() -> Dict[str, Any]:
+    """Retorna a política ativa de validação, limites e concorrência de importação."""
+    return {
+        "allowed_extensions": list(ALLOWED_DATASET_EXTENSIONS),
+        "max_file_size_mb": int(MAX_UPLOAD_FILE_SIZE_MB),
+        "max_file_size_bytes": get_max_upload_file_bytes(),
+        "max_batch_files": int(MAX_BATCH_UPLOAD_FILES),
+        "max_concurrency": max(1, min(4, int(MAX_UPLOAD_CONCURRENCY))),
+        "duplicate_policy_default": "reject",
+        "supports_cancellation": True,
+        "ram_budget_mb": MAX_RAM_MB,
+    }
+
 
 # ============================================================================
 # Parâmetros de Inferência Local Ollama (Qwen 3.5)
@@ -208,6 +239,10 @@ def get_runtime_config_summary() -> Dict[str, Any]:
         "max_ram_mb": MAX_RAM_MB,
         "warning_ram_mb": WARNING_RAM_MB,
         "csv_chunk_size": CSV_CHUNK_SIZE,
+        "allowed_dataset_extensions": list(ALLOWED_DATASET_EXTENSIONS),
+        "max_upload_file_size_mb": MAX_UPLOAD_FILE_SIZE_MB,
+        "max_batch_upload_files": MAX_BATCH_UPLOAD_FILES,
+        "max_upload_concurrency": MAX_UPLOAD_CONCURRENCY,
         "ollama_url": OLLAMA_URL,
         "default_model": DEFAULT_MODEL,
         "advanced_model": ADVANCED_MODEL,

@@ -11,7 +11,8 @@ import asyncio
 import logging
 import os
 import threading
-from typing import Any, Dict, Tuple
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, Tuple
 
 import psutil
 
@@ -28,6 +29,52 @@ llm_thread_lock: threading.Lock = threading.Lock()
 
 # Semáforo para endpoints assíncronos FastAPI
 llm_execution_semaphore: asyncio.Semaphore = asyncio.Semaphore(1)
+
+# Controle de concorrência limitada para ingestão em lote
+_upload_semaphore_lock: threading.Lock = threading.Lock()
+_upload_semaphore_limit: int = max(1, int(config.MAX_UPLOAD_CONCURRENCY))
+upload_thread_semaphore: threading.BoundedSemaphore = threading.BoundedSemaphore(_upload_semaphore_limit)
+_active_upload_workers: int = 0
+_peak_upload_workers: int = 0
+
+
+def get_upload_concurrency_limit() -> int:
+    """Retorna o limite efetivo de concorrência para upload/ingestão."""
+    return max(1, int(config.MAX_UPLOAD_CONCURRENCY))
+
+
+def get_upload_concurrency_stats() -> Dict[str, int]:
+    """Retorna contadores de workers ativos e pico observado de uploads concorrentes."""
+    with _upload_semaphore_lock:
+        return {
+            "limit": get_upload_concurrency_limit(),
+            "active_workers": _active_upload_workers,
+            "peak_workers": _peak_upload_workers,
+        }
+
+
+@contextmanager
+def acquire_upload_slot() -> Iterator[None]:
+    """Reserva um slot limitado de processamento de upload para proteger RAM e SQLite."""
+    global _upload_semaphore_limit, upload_thread_semaphore, _active_upload_workers, _peak_upload_workers
+    target_limit = get_upload_concurrency_limit()
+    with _upload_semaphore_lock:
+        if target_limit != _upload_semaphore_limit and _active_upload_workers == 0:
+            _upload_semaphore_limit = target_limit
+            upload_thread_semaphore = threading.BoundedSemaphore(target_limit)
+        sem = upload_thread_semaphore
+
+    sem.acquire()
+    with _upload_semaphore_lock:
+        _active_upload_workers += 1
+        if _active_upload_workers > _peak_upload_workers:
+            _peak_upload_workers = _active_upload_workers
+    try:
+        yield
+    finally:
+        with _upload_semaphore_lock:
+            _active_upload_workers = max(0, _active_upload_workers - 1)
+        sem.release()
 
 
 # ============================================================================

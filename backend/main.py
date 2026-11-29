@@ -8,6 +8,8 @@ governança de memória RAM <= 8 GB e interface web estática em HTML/CSS/JS.
 
 from __future__ import annotations
 
+import asyncio
+import gc
 import json
 import os
 import shutil
@@ -16,6 +18,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+from uuid import uuid4
 
 from fastapi import (
     Body,
@@ -33,7 +36,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -457,6 +460,13 @@ def system_memory_endpoint() -> Dict[str, Any]:
     return memory_guard.get_memory_status()
 
 
+@app.get("/api/system/import-policy")
+def system_import_policy_endpoint(
+    _session: Dict[str, Any] = Depends(get_current_session),
+) -> Dict[str, Any]:
+    return config.get_import_policy()
+
+
 @app.get("/api/settings/model")
 async def get_model_settings_endpoint() -> Dict[str, Any]:
     _ensure_db_ready()
@@ -625,91 +635,441 @@ def delete_project_endpoint(
 # Ingestão de Datasets, Amostras e Qualidade dos Dados
 # ============================================================================
 
+
+def _cleanup_failed_dataset(dataset: Optional[Dict[str, Any]]) -> None:
+    """Remove arquivo em disco e registro SQLite caso o pós-processamento falhe ou seja cancelado."""
+    if dataset is None:
+        return
+    storage_path = dataset.get("storage_path")
+    if storage_path:
+        try:
+            Path(storage_path).unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        database.delete_dataset(dataset["id"])
+    except Exception:
+        pass
+
+
+def _ingest_and_profile_sync(
+    *,
+    project_id: str,
+    file_path: Path,
+    filename: str,
+    actor: str,
+    allow_duplicate: bool,
+    batch_id: Optional[str],
+    import_id: str,
+) -> Dict[str, Any]:
+    """Executa ingestão e perfilamento sob slot de concorrência limitada para proteger RAM/SQLite."""
+    dataset: Optional[Dict[str, Any]] = None
+    with memory_guard.acquire_upload_slot():
+        try:
+            dataset = data_quality.ingest_dataset_file(
+                project_id=project_id,
+                file_path=file_path,
+                filename=filename,
+                actor=actor,
+                allow_duplicate=allow_duplicate,
+                batch_id=batch_id,
+                import_id=import_id,
+            )
+            quality_report = data_quality.profile_dataset_quality(
+                project_id=project_id,
+                dataset_id=dataset["id"],
+                actor=actor,
+            )
+            return {
+                "dataset": dataset,
+                "quality_report": _enrich_quality_report(quality_report, dataset["id"]),
+            }
+        except Exception:
+            _cleanup_failed_dataset(dataset)
+            raise
+
+
+async def _stream_and_process_upload(
+    *,
+    request: Optional[Request],
+    project_id: str,
+    upload_file: UploadFile,
+    actor: str,
+    allow_duplicate: bool,
+    batch_id: Optional[str],
+    import_id: str,
+) -> Dict[str, Any]:
+    """Faz streaming seguro do UploadFile para disco temporário e processa de forma isolada."""
+    safe_name = data_quality.sanitize_upload_filename(upload_file.filename or "upload.csv")
+    tmp_dir = Path(tempfile.mkdtemp(prefix="ecobi_up_"))
+    tmp_file = tmp_dir / safe_name
+    max_bytes = config.get_max_upload_file_bytes()
+    bytes_written = 0
+
+    try:
+        with open(tmp_file, "wb") as out_f:
+            while True:
+                if request is not None and await request.is_disconnected():
+                    raise asyncio.CancelledError("Upload interrompido pelo cliente.")
+                chunk = await upload_file.read(1024 * 1024)
+                if not chunk:
+                    break
+                bytes_written += len(chunk)
+                if bytes_written > max_bytes:
+                    raise data_quality.FileTooLargeError(
+                        f"O arquivo '{safe_name}' excede o limite máximo permitido de {config.MAX_UPLOAD_FILE_SIZE_MB} MB.",
+                        size_bytes=bytes_written,
+                        max_bytes=max_bytes,
+                        guidance=f"Divida o arquivo em partes menores de até {config.MAX_UPLOAD_FILE_SIZE_MB} MB.",
+                    )
+                out_f.write(chunk)
+
+        if request is not None and await request.is_disconnected():
+            raise asyncio.CancelledError("Upload interrompido pelo cliente antes do processamento.")
+
+        result = await asyncio.to_thread(
+            _ingest_and_profile_sync,
+            project_id=project_id,
+            file_path=tmp_file,
+            filename=safe_name,
+            actor=actor,
+            allow_duplicate=allow_duplicate,
+            batch_id=batch_id,
+            import_id=import_id,
+        )
+        dataset = result["dataset"]
+        lineage_raw = dataset.get("lineage_json")
+        if isinstance(lineage_raw, str):
+            try:
+                lineage_obj = json.loads(lineage_raw)
+            except Exception:
+                lineage_obj = {}
+        elif isinstance(lineage_raw, dict):
+            lineage_obj = lineage_raw
+        else:
+            lineage_obj = {}
+
+        result["import_meta"] = {
+            "import_id": lineage_obj.get("import_id", import_id),
+            "batch_id": batch_id,
+            "status": "completed",
+            "duplicate_override": bool(lineage_obj.get("duplicate_override", False)),
+        }
+        return result
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if memory_guard.get_memory_status().get("memory_alert_level") != "NORMAL":
+            gc.collect()
+
+
 @app.post("/api/projects/{project_id}/datasets/upload", status_code=status.HTTP_201_CREATED)
 async def upload_dataset_endpoint(
+    request: Request,
     project_id: str,
     file: UploadFile = File(...),
+    batch_id: Optional[str] = Query(default=None),
+    import_id: Optional[str] = Query(default=None),
+    duplicate_policy: Literal["reject", "allow"] = Query(default="reject"),
     session: Dict[str, Any] = Depends(get_current_session),
-) -> Dict[str, Any]:
+) -> Any:
     try:
         security.require_role(session, ["admin", "analyst"])
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
     _get_project_or_404(project_id)
-    safe_name = Path(file.filename or "upload.csv").name
-    tmp_dir = Path(tempfile.mkdtemp(prefix="ecobi_up_"))
-    tmp_file = tmp_dir / safe_name
+    actor = session.get("operator_name", "analyst")
+    resolved_import_id = import_id or f"imp_{uuid4().hex[:12]}"
 
-    dataset: Optional[Dict[str, Any]] = None
     try:
-        with open(tmp_file, "wb") as out_f:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                out_f.write(chunk)
-
-        actor = session.get("operator_name", "analyst")
-        dataset = data_quality.ingest_dataset_file(
+        return await _stream_and_process_upload(
+            request=request,
             project_id=project_id,
-            file_path=tmp_file,
-            filename=safe_name,
+            upload_file=file,
             actor=actor,
+            allow_duplicate=(duplicate_policy == "allow"),
+            batch_id=batch_id,
+            import_id=resolved_import_id,
         )
-        quality_report = data_quality.profile_dataset_quality(
-            project_id=project_id,
-            dataset_id=dataset["id"],
-            actor=actor,
+    except data_quality.DuplicateDatasetError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": str(exc),
+                "error_code": "DUPLICATE_DATASET",
+                "existing_dataset": exc.existing_dataset,
+                "file_hash": exc.file_hash,
+                "guidance": exc.guidance,
+            },
         )
-        return {
-            "dataset": dataset,
-            "quality_report": _enrich_quality_report(quality_report, dataset["id"]),
-        }
+    except data_quality.FileTooLargeError as exc:
+        return JSONResponse(
+            status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+            content={
+                "detail": str(exc),
+                "error_code": "FILE_TOO_LARGE",
+                "max_file_size_mb": config.MAX_UPLOAD_FILE_SIZE_MB,
+                "guidance": exc.guidance,
+            },
+        )
     except MemoryError as exc:
-        if dataset is not None:
-            storage_path = dataset.get("storage_path")
-            if storage_path:
-                try:
-                    Path(storage_path).unlink(missing_ok=True)
-                except OSError:
-                    pass
-            try:
-                database.delete_dataset(dataset["id"])
-            except Exception:
-                pass
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+    except asyncio.CancelledError as exc:
+        return JSONResponse(
+            status_code=499,
+            content={
+                "detail": "Upload cancelado ou interrompido.",
+                "error_code": "UPLOAD_CANCELLED",
+                "guidance": "Você pode tentar enviar este arquivo novamente sem reenviar os demais.",
+            },
+        )
+    except data_quality.FileValidationError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": str(exc),
+                "error_code": exc.error_code,
+                "guidance": exc.guidance,
+            },
+        )
     except ValueError as exc:
-        if dataset is not None:
-            storage_path = dataset.get("storage_path")
-            if storage_path:
-                try:
-                    Path(storage_path).unlink(missing_ok=True)
-                except OSError:
-                    pass
-            try:
-                database.delete_dataset(dataset["id"])
-            except Exception:
-                pass
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
-        if dataset is not None:
-            storage_path = dataset.get("storage_path")
-            if storage_path:
-                try:
-                    Path(storage_path).unlink(missing_ok=True)
-                except OSError:
-                    pass
-            try:
-                database.delete_dataset(dataset["id"])
-            except Exception:
-                pass
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Falha ao processar arquivo: {exc}") from exc
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.post("/api/projects/{project_id}/datasets/upload-batch", status_code=status.HTTP_201_CREATED)
+async def upload_dataset_batch_endpoint(
+    request: Request,
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    batch_id: Optional[str] = Query(default=None),
+    duplicate_policy: Literal["reject", "allow"] = Query(default="reject"),
+    session: Dict[str, Any] = Depends(get_current_session),
+) -> JSONResponse:
+    try:
+        security.require_role(session, ["admin", "analyst"])
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    _get_project_or_404(project_id)
+
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nenhum arquivo enviado para importação em lote.",
+        )
+
+    if len(files) > config.MAX_BATCH_UPLOAD_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Quantidade de arquivos ({len(files)}) excede o limite máximo de "
+                f"{config.MAX_BATCH_UPLOAD_FILES} arquivos por lote."
+            ),
+        )
+
+    actor = session.get("operator_name", "analyst")
+    resolved_batch_id = batch_id or f"batch_{uuid4().hex[:12]}"
+    allow_duplicate = duplicate_policy == "allow"
+
+    results: List[Dict[str, Any]] = []
+    completed_count = 0
+    rejected_count = 0
+    duplicate_count = 0
+    failed_count = 0
+    cancelled_count = 0
+    saw_memory_error = False
+    interrupted = False
+
+    for index, upload_item in enumerate(files):
+        raw_name = upload_item.filename or f"arquivo_{index + 1}.csv"
+        display_name = Path(raw_name.replace("\\", "/")).name or f"arquivo_{index + 1}.csv"
+        item_import_id = f"imp_{uuid4().hex[:12]}"
+
+        if interrupted or await request.is_disconnected():
+            interrupted = True
+            cancelled_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "cancelled",
+                "http_status": 499,
+                "error_code": "UPLOAD_CANCELLED",
+                "detail": "Processamento do lote interrompido antes deste arquivo.",
+                "guidance": "Reenvie apenas os itens pendentes ou cancelados.",
+                "dataset": None,
+                "quality_report": None,
+            })
+            continue
+
+        try:
+            res = await _stream_and_process_upload(
+                request=request,
+                project_id=project_id,
+                upload_file=upload_item,
+                actor=actor,
+                allow_duplicate=allow_duplicate,
+                batch_id=resolved_batch_id,
+                import_id=item_import_id,
+            )
+            completed_count += 1
+            results.append({
+                "index": index,
+                "filename": res["dataset"]["filename"],
+                "import_id": res["import_meta"]["import_id"],
+                "status": "completed",
+                "http_status": 201,
+                "dataset": res["dataset"],
+                "quality_report": res["quality_report"],
+                "import_meta": res["import_meta"],
+            })
+        except data_quality.DuplicateDatasetError as exc:
+            rejected_count += 1
+            duplicate_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "duplicate",
+                "http_status": 409,
+                "error_code": "DUPLICATE_DATASET",
+                "detail": str(exc),
+                "guidance": exc.guidance,
+                "existing_dataset": exc.existing_dataset,
+                "file_hash": exc.file_hash,
+                "dataset": None,
+                "quality_report": None,
+            })
+        except data_quality.FileTooLargeError as exc:
+            rejected_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "rejected",
+                "http_status": 413,
+                "error_code": "FILE_TOO_LARGE",
+                "detail": str(exc),
+                "guidance": exc.guidance,
+                "dataset": None,
+                "quality_report": None,
+            })
+        except data_quality.FileValidationError as exc:
+            rejected_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "rejected",
+                "http_status": 400,
+                "error_code": exc.error_code,
+                "detail": str(exc),
+                "guidance": exc.guidance,
+                "dataset": None,
+                "quality_report": None,
+            })
+        except MemoryError as exc:
+            failed_count += 1
+            saw_memory_error = True
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "failed",
+                "http_status": 503,
+                "error_code": "INSUFFICIENT_MEMORY",
+                "detail": str(exc),
+                "guidance": "Libere memória ou reduza o tamanho do arquivo e tente novamente.",
+                "dataset": None,
+                "quality_report": None,
+            })
+        except asyncio.CancelledError:
+            interrupted = True
+            cancelled_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "cancelled",
+                "http_status": 499,
+                "error_code": "UPLOAD_CANCELLED",
+                "detail": "Upload cancelado durante a transferência.",
+                "guidance": "Você pode reenviar este arquivo individualmente.",
+                "dataset": None,
+                "quality_report": None,
+            })
+        except ValueError as exc:
+            rejected_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "rejected",
+                "http_status": 400,
+                "error_code": "VALIDATION_ERROR",
+                "detail": str(exc),
+                "guidance": "Verifique o formato e a estrutura do arquivo.",
+                "dataset": None,
+                "quality_report": None,
+            })
+        except Exception as exc:
+            failed_count += 1
+            results.append({
+                "index": index,
+                "filename": display_name,
+                "import_id": item_import_id,
+                "status": "failed",
+                "http_status": 400,
+                "error_code": "PROCESSING_FAILED",
+                "detail": f"Falha ao processar arquivo: {exc}",
+                "guidance": "Tente reenviar este arquivo ou valide seu conteúdo localmente.",
+                "dataset": None,
+                "quality_report": None,
+            })
+
+    summary = {
+        "total": len(files),
+        "completed": completed_count,
+        "rejected": rejected_count,
+        "duplicate": duplicate_count,
+        "failed": failed_count,
+        "cancelled": cancelled_count,
+    }
+
+    database.log_audit(
+        actor=actor,
+        action="DATASET_BATCH_UPLOAD_COMPLETED",
+        resource_type="dataset_batch",
+        resource_id=resolved_batch_id,
+        project_id=project_id,
+        details=summary,
+    )
+
+    if completed_count == len(files):
+        response_status = status.HTTP_201_CREATED
+    elif completed_count > 0:
+        response_status = status.HTTP_207_MULTI_STATUS
+    elif saw_memory_error:
+        response_status = status.HTTP_503_SERVICE_UNAVAILABLE
+    elif duplicate_count == len(files):
+        response_status = status.HTTP_409_CONFLICT
+    else:
+        response_status = status.HTTP_400_BAD_REQUEST
+
+    return JSONResponse(
+        status_code=response_status,
+        content={
+            "batch_id": resolved_batch_id,
+            "project_id": project_id,
+            "summary": summary,
+            "results": results,
+        },
+    )
 
 
 @app.post("/api/projects/{project_id}/datasets/load-sample", status_code=status.HTTP_201_CREATED)
@@ -771,6 +1131,7 @@ def load_sample_dataset_endpoint(
             file_path=tmp_copy,
             filename=target_filename,
             actor=actor,
+            allow_duplicate=True,
         )
         quality_report = data_quality.profile_dataset_quality(
             project_id=project_id,

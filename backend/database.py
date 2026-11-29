@@ -1184,6 +1184,19 @@ def soft_delete_project(project_id: str, conn: Optional[sqlite3.Connection] = No
 # Operações CRUD: Datasets
 # ============================================================================
 
+def find_dataset_by_hash(
+    project_id: str,
+    file_hash: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    """Busca o dataset mais recente no projeto com o mesmo hash SHA-256."""
+    query = "SELECT * FROM datasets WHERE project_id = ? AND file_hash = ? ORDER BY created_at DESC LIMIT 1;"
+    if conn is not None:
+        return _row_to_dict(conn.execute(query, (project_id, file_hash)).fetchone())
+    with get_db_context() as c:
+        return _row_to_dict(c.execute(query, (project_id, file_hash)).fetchone())
+
+
 def create_dataset(
     project_id: str,
     filename: str,
@@ -1196,6 +1209,7 @@ def create_dataset(
     lineage: Optional[Dict[str, Any]] = None,
     dataset_id: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
+    reject_duplicate_hash: bool = False,
 ) -> Dict[str, Any]:
     """Registra um dataset ingerido no projeto."""
     ds_id = dataset_id or f"ds_{uuid.uuid4().hex[:12]}"
@@ -1205,6 +1219,16 @@ def create_dataset(
     lineage_json = json.dumps(lineage or {}, ensure_ascii=False)
 
     def _execute(target_conn: sqlite3.Connection) -> Dict[str, Any]:
+        if reject_duplicate_hash:
+            if conn is None and not target_conn.in_transaction:
+                target_conn.execute("BEGIN IMMEDIATE;")
+            existing = find_dataset_by_hash(project_id, file_hash, conn=target_conn)
+            if existing is not None:
+                err = FileExistsError(
+                    f"Dataset duplicado no projeto '{project_id}' com hash SHA-256 '{file_hash}'."
+                )
+                setattr(err, "existing_dataset", existing)
+                raise err
         target_conn.execute(
             """
             INSERT INTO datasets (

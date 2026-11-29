@@ -504,7 +504,9 @@
     } else if (viewId === "view-projects") {
       loadProjects();
     } else if (viewId === "view-import") {
+      loadImportPolicy();
       renderDatasetsTable();
+      renderImportQueueUI();
       if (state.activeDatasetId) loadDatasetSample(state.activeDatasetId);
     } else if (viewId === "view-quality") {
       if (state.activeDatasetId) loadQualityReport(state.activeDatasetId);
@@ -813,6 +815,7 @@
 
       syncDatasetSelector();
       renderDatasetsTable();
+      batchController?.refreshAgainstExistingDatasets();
 
       if (state.activeDatasetId) {
         await Promise.all([
@@ -986,7 +989,385 @@
     localStorage.setItem(STORAGE_KEYS.ACTIVE_DATASET_ID, id);
     syncDatasetSelector();
     renderDatasetsTable();
+    updateWorkflowStates();
   }
+
+  let importPolicyLoaded = false;
+  let lastFinishedDatasetId = "";
+
+  function getFileIconSvg(kind, isInvalid) {
+    if (isInvalid) {
+      return `
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+      `;
+    }
+    if (kind === "XLSX" || kind === "XLS") {
+      return `
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <path d="M9 13l4 4"></path>
+          <path d="M13 13l-4 4"></path>
+        </svg>
+      `;
+    }
+    return `
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+        <polyline points="14 2 14 8 20 8"></polyline>
+        <line x1="8" y1="13" x2="16" y2="13"></line>
+        <line x1="8" y1="17" x2="14" y2="17"></line>
+      </svg>
+    `;
+  }
+
+  function updateImportPolicyMeta(policy) {
+    const metaEl = document.getElementById("import-policy-meta");
+    if (!metaEl || !policy) return;
+    const exts = (policy.allowedExtensions || [".csv", ".xlsx"]).map((e) => e.replace(".", "").toUpperCase()).join(" · ");
+    const maxMb = policy.maxFileSizeMb || 50;
+    const maxFiles = policy.maxBatchFiles || 20;
+    metaEl.innerHTML = `
+      <span>Formatos: ${escapeHtml(exts)}</span>
+      <span aria-hidden="true">•</span>
+      <span>Até ${escapeHtml(maxMb)} MB / arquivo</span>
+      <span aria-hidden="true">•</span>
+      <span>Até ${escapeHtml(maxFiles)} arquivos / lote</span>
+    `;
+  }
+
+  async function loadImportPolicy() {
+    if (importPolicyLoaded || !batchController) return;
+    try {
+      const policy = await apiRequest("/api/system/import-policy");
+      importPolicyLoaded = true;
+      const merged = batchController.setPolicy(policy);
+      updateImportPolicyMeta(merged);
+    } catch (_) {
+      // Mantém política padrão segura
+    }
+  }
+
+  function renderBatchResultsSummary(snapshot) {
+    const box = document.getElementById("import-batch-results");
+    if (!box) return;
+    if (!snapshot) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+
+    const total = snapshot.total || 0;
+    const completed = snapshot.completed || 0;
+    const rejected = snapshot.rejected || 0;
+    const failed = snapshot.failed || 0;
+    const cancelled = snapshot.cancelled || 0;
+    const pending = snapshot.pending || 0;
+    const issues = (snapshot.itemsSnapshot || []).filter(
+      (item) => item.status === "rejected" || item.status === "failed" || item.status === "cancelled"
+    );
+
+    const issuesHtml = issues.length
+      ? `<ul class="import-batch-results-list">${issues
+          .map(
+            (item) => `
+          <li class="import-batch-results-item">
+            <div>
+              <strong>${escapeHtml(item.name)}</strong>
+              <div>${escapeHtml(item.error || "Não processado.")}</div>
+              ${item.guidance ? `<div class="import-queue-guidance">${escapeHtml(item.guidance)}</div>` : ""}
+            </div>
+            <span class="badge ${escapeHtml((window.EcoBIBatchImport?.STATE_META[item.status] || {}).badgeClass || "badge-rejected")}">
+              ${escapeHtml((window.EcoBIBatchImport?.STATE_META[item.status] || {}).label || item.status)}
+            </span>
+          </li>`
+          )
+          .join("")}</ul>`
+      : "";
+
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="import-batch-results-head">
+        <span class="import-batch-results-title">Resumo do Lote Finalizado</span>
+        <div class="import-queue-actions">
+          ${
+            failed + cancelled > 0
+              ? `<button type="button" id="btn-results-retry-failed" class="btn btn-secondary btn-sm">Tentar novamente falhas (${escapeHtml(failed + cancelled)})</button>`
+              : ""
+          }
+          <button type="button" id="btn-results-dismiss" class="btn btn-ghost btn-sm">Ocultar</button>
+        </div>
+      </div>
+      <div class="import-batch-results-metrics">
+        <span>${escapeHtml(total)} selecionados</span>
+        <span>•</span>
+        <span>${escapeHtml(completed)} importados com sucesso</span>
+        <span>•</span>
+        <span>${escapeHtml(rejected)} rejeitados</span>
+        <span>•</span>
+        <span>${escapeHtml(failed + cancelled)} com falha/cancelados</span>
+        <span>•</span>
+        <span>${escapeHtml(pending)} pendentes</span>
+      </div>
+      ${issuesHtml}
+    `;
+  }
+
+  function renderImportQueueUI(snapshot) {
+    if (!batchController) return;
+    const data = snapshot || {
+      items: batchController.getItems(),
+      summary: batchController.getSummary(),
+      policy: batchController.getPolicy(),
+      isRunning: batchController.getSummary().isRunning,
+      lastBatchSummary: batchController.getLastBatchSummary(),
+    };
+    const items = data.items || [];
+    const summary = data.summary || {};
+    const stateMeta = window.EcoBIBatchImport?.STATE_META || {};
+
+    const summaryBox = document.getElementById("import-batch-summary");
+    const queueContainer = document.getElementById("import-queue-container");
+    const queueList = document.getElementById("import-queue-list");
+    const readyNotice = document.getElementById("import-ready-notice");
+    const submitBtn = document.getElementById("btn-upload-dataset");
+    const clearBtn = document.getElementById("btn-clear-queue");
+    const retryBtn = document.getElementById("btn-retry-failed");
+    const cancelBtn = document.getElementById("btn-cancel-import");
+    const addMoreBtn = document.getElementById("btn-add-more-files");
+    const selectFilesBtn = document.getElementById("btn-select-files");
+    const fileLabel = document.getElementById("selected-file-label");
+    const progBar = document.getElementById("upload-progress-bar");
+    const progPct = document.getElementById("upload-pct-text");
+    const progStatus = document.getElementById("upload-status-text");
+
+    const setText = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(val ?? 0);
+    };
+
+    setText("batch-count-total", summary.total);
+    setText("batch-count-valid", summary.valid);
+    setText("batch-count-invalid", summary.invalid);
+    setText("batch-count-waiting", (summary.waiting || 0) + (summary.queued || 0));
+    setText("batch-count-completed", summary.completed);
+    setText("batch-count-error", summary.error);
+
+    if (summaryBox) summaryBox.hidden = items.length === 0;
+    if (queueContainer) queueContainer.hidden = items.length === 0;
+
+    if (fileLabel) {
+      if (items.length === 0) {
+        fileLabel.textContent = "Arraste vários arquivos aqui ou selecione-os no seu dispositivo.";
+      } else {
+        fileLabel.textContent = `${items.length} arquivo(s) na fila (${summary.readyToSend || 0} pronto(s) para envio).`;
+      }
+    }
+
+    if (readyNotice) {
+      if (summary.isRunning) {
+        readyNotice.hidden = false;
+        readyNotice.textContent = `Importando lote em andamento: ${summary.completed || 0} concluído(s), ${(summary.active || 0) + (summary.queued || 0)} restante(s).`;
+      } else if ((summary.readyToSend || 0) > 0) {
+        readyNotice.hidden = false;
+        readyNotice.textContent = `${summary.readyToSend} arquivo(s) válido(s) pronto(s) para envio.${
+          summary.invalid > 0 ? ` ${summary.invalid} arquivo(s) inválido(s) não será(ão) enviado(s).` : ""
+        }`;
+      } else {
+        readyNotice.hidden = true;
+        readyNotice.textContent = "";
+      }
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = summary.isRunning || (summary.readyToSend || 0) === 0;
+      const span = submitBtn.querySelector("span");
+      if (span) {
+        span.textContent = summary.isRunning
+          ? "Importando arquivos..."
+          : summary.readyToSend > 0
+          ? `Importar arquivos (${summary.readyToSend})`
+          : "Importar arquivos";
+      }
+    }
+    if (clearBtn) clearBtn.disabled = summary.isRunning || items.length === 0;
+    if (addMoreBtn) addMoreBtn.disabled = summary.isRunning;
+    if (selectFilesBtn) selectFilesBtn.disabled = summary.isRunning;
+    if (retryBtn) {
+      retryBtn.hidden = summary.isRunning || (summary.retryable || 0) === 0;
+      const retrySpan = retryBtn.querySelector("span");
+      if (retrySpan) retrySpan.textContent = `Tentar novamente com erro (${summary.retryable || 0})`;
+    }
+    if (cancelBtn) {
+      cancelBtn.hidden = !summary.isRunning;
+    }
+
+    if (items.length > 0 && progBar && progPct && progStatus) {
+      const processedWeight = items.reduce((acc, it) => {
+        if (it.status === "completed") return acc + 100;
+        if (it.status === "rejected" || it.status === "failed" || it.status === "cancelled") return acc + 100;
+        return acc + Number(it.progress || 0);
+      }, 0);
+      const overallPct = Math.round(processedWeight / items.length);
+      progBar.style.width = `${overallPct}%`;
+      progPct.textContent = `${overallPct}%`;
+      if (summary.isRunning) {
+        progStatus.textContent = `Processando lote (${summary.completed || 0}/${items.length} concluídos)...`;
+      } else if ((summary.completed || 0) > 0 && (summary.pending || 0) === 0) {
+        progStatus.textContent = `Lote finalizado: ${summary.completed} importado(s), ${summary.error || 0} com erro/rejeitado(s).`;
+      } else {
+        progStatus.textContent = `${summary.readyToSend || 0} arquivo(s) aguardando envio.`;
+      }
+    } else if (items.length === 0 && progBar && progPct && progStatus) {
+      progBar.style.width = "0%";
+      progPct.textContent = "0%";
+      progStatus.textContent = "Pronto para ingestão em blocos seguros";
+    }
+
+    if (queueList) {
+      queueList.innerHTML = items
+        .map((item) => {
+          const meta = stateMeta[item.status] || { label: item.status, badgeClass: "badge-neutral" };
+          const isErr = item.status === "rejected" || item.status === "failed";
+          const isDone = item.status === "completed";
+          const isBusy = item.status === "uploading" || item.status === "processing";
+          const iconClass = isErr ? "is-invalid" : item.kind === "XLSX" ? "is-xlsx" : "is-csv";
+          const sizeStr = window.EcoBIBatchImport?.formatBytes(item.size) || `${item.size} B`;
+          const fillClass = isDone ? "is-done" : isErr ? "is-err" : "";
+          const canAllowDuplicate =
+            (item.errorCode === "DUPLICATE_DATASET" || item.errorCode === "DUPLICATE_IN_QUEUE") && !isBusy;
+          const dsId = item.dataset && (item.dataset.id || item.dataset.dataset_id);
+
+          const feedbackMsg = item.error || (isDone ? item.guidance : "");
+          const feedbackClass = isErr ? "is-error" : isDone ? "is-success" : "";
+
+          return `
+            <li class="import-queue-row is-${escapeHtml(item.status)}" data-queue-id="${escapeHtml(item.id)}">
+              <div class="import-queue-row-main">
+                <span class="file-type-icon ${iconClass}">${getFileIconSvg(item.kind, isErr)}</span>
+                <div class="import-queue-file-info">
+                  <span class="import-queue-filename" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+                  <div class="import-queue-meta">
+                    <span>${escapeHtml(item.kind)}</span>
+                    <span>•</span>
+                    <span>${escapeHtml(sizeStr)}</span>
+                    <span>•</span>
+                    <span class="badge ${escapeHtml(meta.badgeClass)}">${escapeHtml(meta.label)}</span>
+                  </div>
+                </div>
+                <div class="import-queue-progress-wrap">
+                  <div class="import-queue-progress-track">
+                    <div class="import-queue-progress-fill ${fillClass}" style="width: ${escapeHtml(item.progress)}%;"></div>
+                  </div>
+                  <span class="import-queue-pct">${escapeHtml(item.progress)}%</span>
+                </div>
+                <div class="import-queue-actions">
+                  ${
+                    canAllowDuplicate
+                      ? `<button type="button" class="btn btn-secondary btn-sm" data-queue-allow-dup="${escapeHtml(item.id)}">Permitir cópia</button>`
+                      : ""
+                  }
+                  ${
+                    isDone && dsId
+                      ? `<button type="button" class="btn btn-secondary btn-sm" data-queue-preview="${escapeHtml(dsId)}">Amostra</button>
+                         <button type="button" class="btn btn-ghost btn-sm" data-queue-toggle-details="${escapeHtml(item.id)}">Detalhes</button>`
+                      : ""
+                  }
+                  ${
+                    !isBusy
+                      ? `<button type="button" class="btn btn-ghost btn-sm" data-queue-remove="${escapeHtml(item.id)}" aria-label="Remover ${escapeHtml(item.name)} da fila">Remover</button>`
+                      : ""
+                  }
+                </div>
+              </div>
+              ${
+                feedbackMsg || (item.guidance && !isDone)
+                  ? `<div class="import-queue-feedback ${feedbackClass}">
+                      <div>
+                        ${feedbackMsg ? `<span>${escapeHtml(feedbackMsg)}</span>` : ""}
+                        ${!isDone && item.guidance ? `<div class="import-queue-guidance">${escapeHtml(item.guidance)}</div>` : ""}
+                      </div>
+                    </div>`
+                  : ""
+              }
+              ${
+                item.detailsOpen && item.dataset
+                  ? `<div class="import-queue-details">
+                      <span>ID: ${escapeHtml(dsId)}</span>
+                      <span>Linhas: ${escapeHtml(item.dataset.row_count ?? 0)}</span>
+                      <span>Colunas: ${escapeHtml(item.dataset.column_count ?? 0)}</span>
+                      <span>SHA-256: ${escapeHtml(String(item.dataset.file_hash || item.sha256 || "").slice(0, 16))}...</span>
+                      <button type="button" class="btn btn-ghost btn-sm" data-queue-quality="${escapeHtml(dsId)}">Abrir Qualidade</button>
+                    </div>`
+                  : ""
+              }
+            </li>
+          `;
+        })
+        .join("");
+    }
+
+    renderBatchResultsSummary(data.lastBatchSummary);
+  }
+
+  const batchController = window.EcoBIBatchImport
+    ? window.EcoBIBatchImport.createBatchImportController({
+        getExistingDatasets: () => state.datasets,
+        getAuthToken: () => state.sessionToken,
+        refreshSession: () => ensureLocalSession(true),
+        onUpdate: (snapshot) => {
+          renderImportQueueUI(snapshot);
+        },
+        onFileCompleted: async (item) => {
+          if (item && item.dataset) {
+            upsertDatasetInState(item.dataset);
+            lastFinishedDatasetId = item.dataset.id || item.dataset.dataset_id || "";
+          }
+        },
+        onBatchFinished: async (summary) => {
+          const targetDsId = lastFinishedDatasetId || state.activeDatasetId;
+          if (targetDsId) {
+            await Promise.all([
+              loadDatasetSample(targetDsId, true),
+              loadQualityReport(targetDsId, true),
+            ]);
+          }
+          updateWorkflowStates();
+          renderImportQueueUI({
+            items: batchController.getItems(),
+            summary: batchController.getSummary(),
+            policy: batchController.getPolicy(),
+            isRunning: false,
+            lastBatchSummary: summary,
+          });
+          const completed = summary.completed || 0;
+          const issues = (summary.rejected || 0) + (summary.failed || 0) + (summary.cancelled || 0);
+          if (completed > 0 && issues === 0) {
+            setInlineFeedback("import-feedback", `${completed} arquivo(s) importado(s) e auditado(s) com sucesso!`);
+            showToast(`Lote concluído: ${completed} dataset(s) importado(s).`);
+          } else if (completed > 0) {
+            setInlineFeedback(
+              "import-feedback",
+              `Importação parcial: ${completed} concluído(s) e ${issues} com rejeição/falha. Os demais arquivos permaneceram preservados.`,
+              true
+            );
+            showToast(`Lote parcial: ${completed} sucesso(s), ${issues} pendência(s).`, true);
+          } else if (issues > 0) {
+            setInlineFeedback(
+              "import-feedback",
+              `Nenhum arquivo do lote foi importado (${issues} rejeitado(s)/falho(s)). Verifique os detalhes por item.`,
+              true
+            );
+            showToast(`Nenhum arquivo importado (${issues} falha(s)).`, true);
+          }
+          lastFinishedDatasetId = "";
+        },
+      })
+    : null;
 
   function renderDatasetsTable() {
     const tbody = document.getElementById("datasets-table-body");
@@ -3325,55 +3706,173 @@
     });
 
     const fileInput = document.getElementById("dataset-file-input");
-    const fileLabel = document.getElementById("selected-file-label");
-    if (fileInput && fileLabel) {
-      fileInput.addEventListener("change", () => {
-        if (fileInput.files && fileInput.files.length > 0) {
-          const f = fileInput.files[0];
-          fileLabel.textContent = `Selecionado: ${f.name} (${formatNumber(f.size / 1024, 1)} KB)`;
+    const dropzone = document.getElementById("upload-dropzone");
+    const selectFilesBtn = document.getElementById("btn-select-files");
+    const addMoreFilesBtn = document.getElementById("btn-add-more-files");
+    const clearQueueBtn = document.getElementById("btn-clear-queue");
+    const cancelImportBtn = document.getElementById("btn-cancel-import");
+    const retryFailedBtn = document.getElementById("btn-retry-failed");
+    const queueListEl = document.getElementById("import-queue-list");
+    const batchResultsEl = document.getElementById("import-batch-results");
+
+    if (selectFilesBtn && fileInput) {
+      selectFilesBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fileInput.click();
+      });
+    }
+
+    if (addMoreFilesBtn && fileInput) {
+      addMoreFilesBtn.addEventListener("click", () => {
+        fileInput.click();
+      });
+    }
+
+    if (dropzone && fileInput) {
+      let dragDepth = 0;
+      dropzone.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        fileInput.click();
+      });
+      dropzone.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth += 1;
+        dropzone.classList.add("is-dragover");
+      });
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        dropzone.classList.add("is-dragover");
+      });
+      dropzone.addEventListener("dragleave", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropzone.classList.remove("is-dragover");
+      });
+      dropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth = 0;
+        dropzone.classList.remove("is-dragover");
+        const droppedFiles = e.dataTransfer && e.dataTransfer.files;
+        if (droppedFiles && droppedFiles.length > 0 && batchController) {
+          await loadImportPolicy();
+          await batchController.addFiles(droppedFiles);
+        }
+      });
+    }
+
+    if (fileInput) {
+      fileInput.addEventListener("change", async () => {
+        if (fileInput.files && fileInput.files.length > 0 && batchController) {
+          await loadImportPolicy();
+          await batchController.addFiles(fileInput.files);
+          fileInput.value = "";
+        }
+      });
+    }
+
+    if (clearQueueBtn) {
+      clearQueueBtn.addEventListener("click", () => {
+        if (batchController && batchController.clearQueue()) {
+          setInlineFeedback("import-feedback", "");
+        }
+      });
+    }
+
+    if (cancelImportBtn) {
+      cancelImportBtn.addEventListener("click", () => {
+        if (batchController && batchController.cancelImport()) {
+          setInlineFeedback("import-feedback", "Cancelamento solicitado. Arquivos já concluídos foram preservados.", true);
+          showToast("Cancelamento da importação em lote solicitado.", true);
+        }
+      });
+    }
+
+    if (retryFailedBtn) {
+      retryFailedBtn.addEventListener("click", async () => {
+        if (!batchController) return;
+        const projectId = await ensureActiveProjectForAction();
+        await batchController.retryFailed({ projectId });
+      });
+    }
+
+    if (queueListEl) {
+      queueListEl.addEventListener("click", async (e) => {
+        if (!batchController) return;
+        const removeBtn = e.target.closest("[data-queue-remove]");
+        if (removeBtn) {
+          batchController.removeItem(removeBtn.getAttribute("data-queue-remove"));
+          return;
+        }
+        const allowDupBtn = e.target.closest("[data-queue-allow-dup]");
+        if (allowDupBtn) {
+          batchController.allowDuplicateItem(allowDupBtn.getAttribute("data-queue-allow-dup"));
+          return;
+        }
+        const detailsBtn = e.target.closest("[data-queue-toggle-details]");
+        if (detailsBtn) {
+          batchController.toggleItemDetails(detailsBtn.getAttribute("data-queue-toggle-details"));
+          return;
+        }
+        const previewBtn = e.target.closest("[data-queue-preview]");
+        if (previewBtn) {
+          const dsId = previewBtn.getAttribute("data-queue-preview");
+          state.activeDatasetId = dsId;
+          syncDatasetSelector();
+          await loadDatasetSample(dsId, false);
+          return;
+        }
+        const qualityBtn = e.target.closest("[data-queue-quality]");
+        if (qualityBtn) {
+          const dsId = qualityBtn.getAttribute("data-queue-quality");
+          state.activeDatasetId = dsId;
+          syncDatasetSelector();
+          await loadQualityReport(dsId, false);
+          switchView("view-quality");
+        }
+      });
+    }
+
+    if (batchResultsEl) {
+      batchResultsEl.addEventListener("click", async (e) => {
+        if (!batchController) return;
+        if (e.target.closest("#btn-results-retry-failed")) {
+          const projectId = await ensureActiveProjectForAction();
+          await batchController.retryFailed({ projectId });
+          return;
+        }
+        if (e.target.closest("#btn-results-dismiss")) {
+          batchController.dismissBatchSummary();
         }
       });
     }
 
     document.getElementById("form-upload-dataset")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
-        setInlineFeedback("import-feedback", "Selecione um arquivo .csv, .xlsx ou .xls antes de enviar.", true);
+      if (!batchController) return;
+      const summary = batchController.getSummary();
+      if ((summary.readyToSend || 0) === 0) {
+        setInlineFeedback(
+          "import-feedback",
+          summary.total > 0
+            ? "Não há arquivos válidos aguardando envio. Remova ou corrija os itens rejeitados."
+            : "Selecione ao menos um arquivo .csv ou .xlsx antes de iniciar a importação.",
+          true
+        );
         return;
       }
 
       try {
+        setInlineFeedback("import-feedback", `Iniciando importação controlada de ${summary.readyToSend} arquivo(s)...`);
         const projectId = await ensureActiveProjectForAction();
-        const formData = new FormData();
-        formData.append("file", fileInput.files[0]);
-
-        const progBar = document.getElementById("upload-progress-bar");
-        const progPct = document.getElementById("upload-pct-text");
-        if (progBar) progBar.style.width = "50%";
-        if (progPct) progPct.textContent = "50%";
-
-        const res = await apiRequest(
-          `/api/projects/${encodeURIComponent(projectId)}/datasets/upload`,
-          {
-            method: "POST",
-            body: formData,
-          }
-        );
-
-        if (progBar) progBar.style.width = "100%";
-        if (progPct) progPct.textContent = "100%";
-
-        const dsRecord = res.dataset || res;
-        upsertDatasetInState(dsRecord);
-        await Promise.all([
-          loadDatasetSample(state.activeDatasetId, true),
-          loadQualityReport(state.activeDatasetId, true),
-        ]);
-
-        setInlineFeedback("import-feedback", `Arquivo "${dsRecord.filename}" ingerido com sucesso!`);
-        showToast(`Upload de "${dsRecord.filename}" concluído.`);
+        await batchController.startImport({ projectId });
       } catch (err) {
-        setInlineFeedback("import-feedback", `Falha na ingestão do arquivo: ${err.message}`, true);
+        setInlineFeedback("import-feedback", `Falha na ingestão do lote: ${err.message}`, true);
         showToast(`Erro no upload: ${err.message}`, true);
       }
     });

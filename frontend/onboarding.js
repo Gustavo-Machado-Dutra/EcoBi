@@ -56,7 +56,7 @@
     "view-import": [
       { chapter: "Importa\u00e7\u00e3o", title: "Ingest\u00e3o segura", body: "Importe dados tabulares com hash SHA-256, chunking de mem\u00f3ria e varredura de PII.", target: '[data-tour="header-view-import"]', view: "view-import" },
       { chapter: "Importa\u00e7\u00e3o", title: "Bases de refer\u00eancia", body: "Carregue bases sint\u00e9ticas piloto, adversa ou curta para validar cada fluxo do sistema.", target: '[data-tour="import-samples"]', view: "view-import" },
-      { chapter: "Importa\u00e7\u00e3o", title: "Upload CSV ou Excel", body: "Selecione arquivos .csv, .xlsx ou .xls para gerar perfilamento autom\u00e1tico de qualidade.", target: '[data-tour="import-upload"]', view: "view-import" }
+      { chapter: "Importa\u00e7\u00e3o", title: "Upload CSV ou Excel", body: "Selecione ou arraste m\u00faltiplos arquivos .csv ou .xlsx para importar em lote com perfilamento.", target: '[data-tour="import-upload"]', view: "view-import" }
     ],
     "view-quality": [
       { chapter: "Qualidade & Schema", title: "Diagn\u00f3stico do dataset", body: "Avalia completude, duplicidades, lacunas temporais e inconsist\u00eancias f\u00edsicas.", target: '[data-tour="header-view-quality"]', view: "view-quality" },

@@ -29,3 +29,16 @@ def test_quick_demo_session_uses_analyst_role(client: TestClient) -> None:
     snippet = response.text[start : start + 400]
     assert '"analyst"' in snippet
     assert '"admin"' not in snippet
+
+
+def test_import_view_wires_batch_import_controller_and_multiple_input(client: TestClient) -> None:
+    shell = client.get("/")
+    assert shell.status_code == 200
+    assert '/static/batch_import.js' in shell.text
+    assert 'id="dataset-file-input"' in shell.text
+    assert 'multiple' in shell.text
+    assert 'id="import-queue-list"' in shell.text
+
+    batch_js = client.get("/static/batch_import.js")
+    assert batch_js.status_code == 200
+    assert "createBatchImportController" in batch_js.text

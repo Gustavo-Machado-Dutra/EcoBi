@@ -17,8 +17,10 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
-from pathlib import Path
+import zipfile
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -31,6 +33,261 @@ from backend import memory_guard
 from backend import security
 
 logger = logging.getLogger("ecobi.data_quality")
+
+
+class FileValidationError(ValueError):
+    """Erro de validação estrutural, formato ou segurança em arquivo enviado."""
+
+    def __init__(self, message: str, *, error_code: str = "INVALID_FILE", guidance: str = "") -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.guidance = guidance
+
+
+class FileTooLargeError(ValueError):
+    """Erro quando o arquivo excede o limite de tamanho configurado."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        size_bytes: int,
+        max_bytes: int,
+        guidance: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.size_bytes = size_bytes
+        self.max_bytes = max_bytes
+        self.guidance = guidance
+
+
+class DuplicateDatasetError(ValueError):
+    """Erro quando o conteúdo (SHA-256) já está registrado no projeto."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        existing_dataset: Dict[str, Any],
+        file_hash: str,
+        guidance: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.existing_dataset = existing_dataset
+        self.file_hash = file_hash
+        self.guidance = guidance
+
+
+_BINARY_MAGIC_PREFIXES: Tuple[bytes, ...] = (
+    b"MZ",          # PE / EXE / DLL
+    b"\x7fELF",    # ELF binary
+    b"PK\x03\x04", # ZIP / OOXML
+    b"PK\x05\x06", # Empty ZIP
+    b"%PDF-",      # PDF
+    b"\xd0\xcf\x11\xe0",  # OLE2 legacy binary (.xls / .doc)
+    b"\x89PNG",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+)
+
+
+def sanitize_upload_filename(raw_filename: Optional[str]) -> str:
+    """Sanitiza e valida o nome de arquivo enviado para evitar path traversal e caracteres de controle."""
+    if not raw_filename or not isinstance(raw_filename, str):
+        raise FileValidationError(
+            "Nome de arquivo inválido ou ausente.",
+            error_code="INVALID_FILENAME",
+            guidance="Renomeie o arquivo usando caracteres válidos e extensão .csv ou .xlsx.",
+        )
+    if "\x00" in raw_filename:
+        raise FileValidationError(
+            "Nome de arquivo inválido (null byte).",
+            error_code="INVALID_FILENAME",
+            guidance="Remova caracteres especiais inválidos do nome do arquivo.",
+        )
+
+    parts = [p for p in re.split(r"[/\\]", raw_filename) if p]
+    base = parts[-1] if parts else ""
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base).strip()
+    if not base or base in (".", ".."):
+        raise FileValidationError(
+            "Nome de arquivo inválido para importação.",
+            error_code="INVALID_FILENAME",
+            guidance="Informe um nome de arquivo válido com extensão .csv ou .xlsx.",
+        )
+
+    if len(base) > 180:
+        p = Path(base)
+        suffix = p.suffix[:16]
+        stem = p.stem[: max(1, 180 - len(suffix))]
+        base = f"{stem}{suffix}"
+
+    return base
+
+
+def _validate_xlsx_zip_structure(file_path: Path, filename: str) -> None:
+    """Valida a estrutura ZIP/OOXML do .xlsx contra arquivos corrompidos, Zip Slip, Zip Bomb, macros e XXE."""
+    with open(file_path, "rb") as f:
+        header = f.read(8)
+
+    if header.startswith(b"\xd0\xcf\x11\xe0"):
+        raise FileValidationError(
+            f"Planilha Excel corrompida ou ilegível ('{filename}'): formato binário OLE2/.xls ou planilha protegida por senha não suportado.",
+            error_code="UNSUPPORTED_EXCEL_BINARY",
+            guidance="Salve a planilha como .xlsx sem senha ou exporte como .csv.",
+        )
+
+    if not header.startswith(b"PK\x03\x04") or not zipfile.is_zipfile(file_path):
+        raise FileValidationError(
+            f"Planilha Excel corrompida ou ilegível ('{filename}'): assinatura ZIP/OOXML inválida.",
+            error_code="CORRUPTED_XLSX",
+            guidance="Verifique se o arquivo é uma planilha .xlsx íntegra e tente novamente.",
+        )
+
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > config.MAX_XLSX_ZIP_ENTRIES:
+                raise FileValidationError(
+                    f"Planilha Excel corrompida ou excessivamente complexa ('{filename}'): muitas entradas internas ({len(infos)}).",
+                    error_code="XLSX_TOO_COMPLEX",
+                    guidance="Simplifique a planilha ou exporte os dados tabulares para .csv.",
+                )
+
+            total_uncompressed = 0
+            total_compressed = 0
+            entry_names: List[str] = []
+
+            for info in infos:
+                norm_name = info.filename.replace("\\", "/")
+                posix_parts = PurePosixPath(norm_name).parts
+                if info.filename.startswith(("/", "\\")) or ".." in posix_parts:
+                    raise FileValidationError(
+                        f"Planilha Excel rejeitada por segurança ('{filename}'): entrada interna com path traversal.",
+                        error_code="XLSX_ZIP_SLIP",
+                        guidance="Exporte os dados novamente para um arquivo .xlsx limpo ou .csv.",
+                    )
+                lower_name = norm_name.lower()
+                if lower_name.endswith("vbaproject.bin"):
+                    raise FileValidationError(
+                        f"Planilha Excel rejeitada ('{filename}'): macros VBA embutidas não são permitidas.",
+                        error_code="XLSX_MACRO_BLOCKED",
+                        guidance="Salve a planilha sem macros (.xlsx) ou exporte como .csv.",
+                    )
+                total_uncompressed += max(0, int(info.file_size))
+                total_compressed += max(0, int(info.compress_size))
+                entry_names.append(norm_name)
+
+            if total_uncompressed > config.MAX_XLSX_UNCOMPRESSED_BYTES:
+                raise FileValidationError(
+                    f"Planilha Excel excede o limite seguro de descompressão ('{filename}').",
+                    error_code="XLSX_BOMB_LIMIT",
+                    guidance="Reduza o volume de dados ou divida a planilha em arquivos menores.",
+                )
+
+            if total_uncompressed > 10 * 1024 * 1024 and total_compressed > 0:
+                ratio = total_uncompressed / float(total_compressed)
+                if ratio > config.MAX_XLSX_COMPRESSION_RATIO:
+                    raise FileValidationError(
+                        f"Planilha Excel suspeita de compressão anômala ('{filename}').",
+                        error_code="XLSX_ANOMALOUS_RATIO",
+                        guidance="Reexporte os dados para um novo arquivo .xlsx ou .csv.",
+                    )
+
+            if "[Content_Types].xml" not in entry_names or not any(name.startswith("xl/") for name in entry_names):
+                raise FileValidationError(
+                    f"Planilha Excel corrompida ou ilegível ('{filename}'): estrutura OOXML incompleta.",
+                    error_code="CORRUPTED_XLSX",
+                    guidance="Verifique se o arquivo é uma planilha .xlsx válida.",
+                )
+
+            xml_targets = [
+                name
+                for name in entry_names
+                if name == "[Content_Types].xml"
+                or name == "xl/workbook.xml"
+                or (name.startswith("xl/worksheets/") and name.endswith(".xml"))
+            ][:20]
+            for target in xml_targets:
+                with zf.open(target, "r") as xml_file:
+                    head = xml_file.read(65536).lower()
+                if b"<!doctype" in head or b"<!entity" in head:
+                    raise FileValidationError(
+                        f"Planilha Excel rejeitada por segurança ('{filename}'): declaração XML DTD/XXE não permitida.",
+                        error_code="XLSX_XXE_BLOCKED",
+                        guidance="Exporte os dados para um novo arquivo .xlsx padrão ou .csv.",
+                    )
+    except FileValidationError:
+        raise
+    except zipfile.BadZipFile as exc:
+        raise FileValidationError(
+            f"Planilha Excel corrompida ou ilegível ('{filename}'): {exc}",
+            error_code="CORRUPTED_XLSX",
+            guidance="Verifique se o arquivo .xlsx não está corrompido.",
+        ) from exc
+    except Exception as exc:
+        raise FileValidationError(
+            f"Planilha Excel corrompida ou ilegível ('{filename}'): {exc}",
+            error_code="CORRUPTED_XLSX",
+            guidance="Verifique se o arquivo .xlsx é válido ou converta para .csv.",
+        ) from exc
+
+
+def validate_uploaded_file_integrity(file_path: Path, filename: str) -> str:
+    """Valida extensão, tamanho, assinatura binária e integridade estrutural de arquivo antes da ingestão."""
+    if not file_path.exists():
+        raise FileValidationError(
+            f"Arquivo de origem não encontrado: '{file_path}'.",
+            error_code="FILE_NOT_FOUND",
+            guidance="Selecione o arquivo novamente e tente enviar.",
+        )
+
+    file_size_bytes = file_path.stat().st_size
+    if file_size_bytes == 0:
+        raise FileValidationError(
+            f"O arquivo '{filename}' está vazio (0 bytes). Ingestão cancelada.",
+            error_code="EMPTY_FILE",
+            guidance="Verifique se o arquivo possui cabeçalho e ao menos uma linha de dados.",
+        )
+
+    max_bytes = config.get_max_upload_file_bytes()
+    if file_size_bytes > max_bytes:
+        size_mb = file_size_bytes / (1024.0 * 1024.0)
+        raise FileTooLargeError(
+            f"O arquivo '{filename}' ({size_mb:.2f} MB) excede o limite máximo permitido de {config.MAX_UPLOAD_FILE_SIZE_MB} MB.",
+            size_bytes=file_size_bytes,
+            max_bytes=max_bytes,
+            guidance=f"Divida o arquivo em partes menores de até {config.MAX_UPLOAD_FILE_SIZE_MB} MB.",
+        )
+
+    ext = Path(filename).suffix.lower()
+    if ext == ".xls":
+        raise FileValidationError(
+            f"Formato de arquivo não suportado: '{ext}'. Extensões aceitas: .csv, .xlsx. Planilhas .xls legadas não são suportadas.",
+            error_code="UNSUPPORTED_FORMAT",
+            guidance="Converta a planilha .xls para .xlsx ou exporte como .csv antes de importar.",
+        )
+    if ext not in config.ALLOWED_DATASET_EXTENSIONS:
+        raise FileValidationError(
+            f"Formato de arquivo não suportado: '{ext}'. Extensões aceitas: .csv, .xlsx.",
+            error_code="UNSUPPORTED_FORMAT",
+            guidance="Envie apenas arquivos tabulares nos formatos .csv ou .xlsx.",
+        )
+
+    if ext == ".csv":
+        with open(file_path, "rb") as f:
+            head = f.read(8192)
+        if b"\x00" in head or any(head.startswith(prefix) for prefix in _BINARY_MAGIC_PREFIXES):
+            raise FileValidationError(
+                f"Arquivo '{filename}' rejeitado: conteúdo binário incompatível com CSV textual.",
+                error_code="MALFORMED_CSV",
+                guidance="Certifique-se de enviar um arquivo .csv textual válido (UTF-8 ou Latin-1).",
+            )
+    elif ext == ".xlsx":
+        _validate_xlsx_zip_structure(file_path, filename)
+
+    return ext
 
 # Colunas canônicas reconhecidas pelo ecossistema EcoBI
 CANONICAL_COLUMNS_SPEC = {
@@ -123,14 +380,18 @@ def ingest_dataset_file(
     file_path: Union[str, Path],
     filename: str,
     actor: str = "system",
+    *,
+    allow_duplicate: bool = False,
+    batch_id: Optional[str] = None,
+    import_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Realiza a ingestão controlada de arquivos CSV ou Excel no projeto.
+    """Realiza a ingestão controlada de arquivos CSV ou Excel (.xlsx) no projeto.
 
     Verificações realizadas:
-    - Validação de extensão (.csv, .xlsx, .xls) e arquivo não-vazio.
-    - Se vazio ou corrompido, levanta ValueError e descarta arquivo temporário sem gravar no SQLite.
+    - Sanitização do nome, validação de extensão (.csv, .xlsx), assinatura e integridade estrutural.
+    - Verificação de teto de memória (<= 8 GB) via memory_guard.
+    - Detecção de duplicidade por hash SHA-256 dentro do projeto (evitando sobrescrita silenciosa).
     - Leitura em chunks (chunksize=10000) caso > 5MB para assegurar teto <= 8 GB de RAM.
-    - Cálculo de hash SHA-256 imutável.
     - Varredura de PII (mascarando na visualização e registrando em pii_detected_json).
     - Detecção de tentativas de Prompt Injection em observações/textos.
     - Armazenamento local seguro sob `DATA_DIR / project_id / filename`.
@@ -139,30 +400,57 @@ def ingest_dataset_file(
     """
     src_path = Path(file_path).resolve()
     if not src_path.exists():
-        raise ValueError(f"Arquivo de origem não encontrado: '{file_path}'.")
+        raise FileValidationError(
+            f"Arquivo de origem não encontrado: '{file_path}'.",
+            error_code="FILE_NOT_FOUND",
+            guidance="Selecione o arquivo novamente e tente enviar.",
+        )
 
+    clean_filename = sanitize_upload_filename(filename)
+    ext = validate_uploaded_file_integrity(src_path, clean_filename)
     file_size_bytes = src_path.stat().st_size
-    if file_size_bytes == 0:
-        if src_path.exists():
-            try:
-                src_path.unlink()
-            except Exception:
-                pass
-        raise ValueError(f"O arquivo '{filename}' está vazio (0 bytes). Ingestão cancelada.")
 
-    ext = Path(filename).suffix.lower()
-    if ext not in (".csv", ".xlsx", ".xls"):
-        if src_path.exists():
-            try:
-                src_path.unlink()
-            except Exception:
-                pass
-        raise ValueError(f"Formato de arquivo não suportado: '{ext}'. Extensões aceitas: .csv, .xlsx, .xls.")
+    memory_guard.assert_memory_headroom(
+        required_mb=_estimate_dataset_headroom_mb(file_size_bytes, 128.0)
+    )
+
+    file_hash = _compute_sha256(src_path)
+    resolved_import_id = import_id or f"imp_{uuid4().hex[:12]}"
+
+    existing_before = database.find_dataset_by_hash(project_id, file_hash)
+    if not allow_duplicate and existing_before is not None:
+        database.log_audit(
+            actor=actor,
+            action="DATASET_DUPLICATE_BLOCKED",
+            resource_type="dataset",
+            resource_id=existing_before["id"],
+            project_id=project_id,
+            details={
+                "filename": clean_filename,
+                "sha256": file_hash,
+                "existing_dataset_id": existing_before["id"],
+                "existing_filename": existing_before["filename"],
+                "batch_id": batch_id,
+                "import_id": resolved_import_id,
+            },
+        )
+        raise DuplicateDatasetError(
+            f"O arquivo '{clean_filename}' possui conteúdo idêntico (SHA-256) ao dataset '{existing_before['filename']}' já registrado neste projeto.",
+            existing_dataset={
+                "id": existing_before["id"],
+                "filename": existing_before["filename"],
+                "file_hash": existing_before["file_hash"],
+                "row_count": existing_before.get("row_count", 0),
+                "column_count": existing_before.get("column_count", 0),
+                "created_at": existing_before.get("created_at", ""),
+            },
+            file_hash=file_hash,
+            guidance="Use o dataset existente ou confirme explicitamente a reimportação caso queira manter uma cópia separada.",
+        )
 
     # Alocação do diretório de destino sob DATA_DIR / project_id
     project_dir = config.DATA_DIR / project_id
     project_dir.mkdir(parents=True, exist_ok=True)
-    clean_filename = Path(filename).name
     original_path = Path(clean_filename)
     storage_name = clean_filename
     while True:
@@ -181,8 +469,6 @@ def ingest_dataset_file(
         dest_path.unlink(missing_ok=True)
         raise
 
-    file_hash = _compute_sha256(dest_path)
-
     # Leitura e validação da estrutura de dados
     columns: List[str] = []
     row_count: int = 0
@@ -190,10 +476,6 @@ def ingest_dataset_file(
     injection_findings: List[str] = []
 
     try:
-        memory_guard.assert_memory_headroom(
-            required_mb=_estimate_dataset_headroom_mb(file_size_bytes, 128.0)
-        )
-
         if ext == ".csv":
             encoding, delimiter = _detect_csv_dialect_and_encoding(dest_path)
             # Para arquivos > 5MB, utiliza leitura em chunks
@@ -234,11 +516,15 @@ def ingest_dataset_file(
                         if inj_res:
                             injection_findings.extend(inj_res)
         else:
-            # Planilhas Excel
+            # Planilhas Excel (.xlsx)
             try:
                 df = pd.read_excel(dest_path, engine="openpyxl", dtype=str)
             except Exception as e:
-                raise ValueError(f"Planilha Excel corrompida ou ilegível: {e}") from e
+                raise FileValidationError(
+                    f"Planilha Excel corrompida ou ilegível: {e}",
+                    error_code="CORRUPTED_XLSX",
+                    guidance="Verifique se a planilha .xlsx não está danificada ou protegida por senha.",
+                ) from e
 
             columns = [str(c).strip() for c in df.columns]
             row_count = len(df)
@@ -252,13 +538,17 @@ def ingest_dataset_file(
                     if inj_res:
                         injection_findings.extend(inj_res)
 
-        if row_count == 0:
+        if len(columns) == 0 or row_count == 0:
             if dest_path.exists():
                 try:
                     dest_path.unlink()
                 except Exception:
                     pass
-            raise ValueError(f"O arquivo '{filename}' não contém linhas de dados válidas.")
+            raise FileValidationError(
+                f"O arquivo '{clean_filename}' não contém linhas de dados válidas.",
+                error_code="NO_DATA_ROWS",
+                guidance="Adicione ao menos uma linha de dados após o cabeçalho e tente novamente.",
+            )
 
     except Exception as e:
         # Se ocorreu erro de parsing ou validação, descarta arquivo e propaga exceção limpa
@@ -269,7 +559,11 @@ def ingest_dataset_file(
                 pass
         if isinstance(e, (ValueError, MemoryError)):
             raise
-        raise ValueError(f"Falha na leitura do arquivo '{filename}': {e}") from e
+        raise FileValidationError(
+            f"Falha na leitura do arquivo '{clean_filename}': {e}",
+            error_code="PARSE_ERROR",
+            guidance="Confira o encoding, delimitador e integridade das colunas do arquivo.",
+        ) from e
 
     # Deduplicação de PII encontrada para registro conciso
     unique_pii: List[Dict[str, Any]] = []
@@ -286,6 +580,9 @@ def ingest_dataset_file(
     unique_injections = list(set(injection_findings))
 
     lineage = {
+        "import_id": resolved_import_id,
+        "batch_id": batch_id,
+        "duplicate_override": bool(allow_duplicate and existing_before is not None),
         "original_filename": filename,
         "size_bytes": file_size_bytes,
         "extension": ext,
@@ -294,18 +591,51 @@ def ingest_dataset_file(
         "prompt_injection_flag": len(unique_injections) > 0,
     }
 
-    # Persistência no SQLite
-    dataset_record = database.create_dataset(
-        project_id=project_id,
-        filename=clean_filename,
-        file_hash=file_hash,
-        row_count=row_count,
-        column_count=len(columns),
-        columns=columns,
-        storage_path=str(dest_path),
-        pii_detected=unique_pii,
-        lineage=lineage,
-    )
+    # Persistência no SQLite (com checagem atômica anti-duplicidade quando allow_duplicate=False)
+    try:
+        dataset_record = database.create_dataset(
+            project_id=project_id,
+            filename=clean_filename,
+            file_hash=file_hash,
+            row_count=row_count,
+            column_count=len(columns),
+            columns=columns,
+            storage_path=str(dest_path),
+            pii_detected=unique_pii,
+            lineage=lineage,
+            reject_duplicate_hash=(not allow_duplicate),
+        )
+    except FileExistsError as exc:
+        dest_path.unlink(missing_ok=True)
+        existing_race = getattr(exc, "existing_dataset", None) or database.find_dataset_by_hash(project_id, file_hash) or {}
+        database.log_audit(
+            actor=actor,
+            action="DATASET_DUPLICATE_BLOCKED",
+            resource_type="dataset",
+            resource_id=existing_race.get("id"),
+            project_id=project_id,
+            details={
+                "filename": clean_filename,
+                "sha256": file_hash,
+                "existing_dataset_id": existing_race.get("id"),
+                "existing_filename": existing_race.get("filename"),
+                "batch_id": batch_id,
+                "import_id": resolved_import_id,
+            },
+        )
+        raise DuplicateDatasetError(
+            f"O arquivo '{clean_filename}' possui conteúdo idêntico (SHA-256) ao dataset '{existing_race.get('filename', clean_filename)}' já registrado neste projeto.",
+            existing_dataset={
+                "id": existing_race.get("id"),
+                "filename": existing_race.get("filename"),
+                "file_hash": existing_race.get("file_hash", file_hash),
+                "row_count": existing_race.get("row_count", 0),
+                "column_count": existing_race.get("column_count", 0),
+                "created_at": existing_race.get("created_at", ""),
+            },
+            file_hash=file_hash,
+            guidance="Use o dataset existente ou confirme explicitamente a reimportação caso queira manter uma cópia separada.",
+        ) from exc
 
     database.log_transformation(
         project_id=project_id,
@@ -315,6 +645,8 @@ def ingest_dataset_file(
         affected_rows=row_count,
         metadata={
             "file_hash": file_hash,
+            "import_id": resolved_import_id,
+            "batch_id": batch_id,
             "pii_count": len(unique_pii),
             "injection_count": len(unique_injections),
         },
@@ -331,6 +663,9 @@ def ingest_dataset_file(
             "rows": row_count,
             "columns": len(columns),
             "sha256": file_hash,
+            "import_id": resolved_import_id,
+            "batch_id": batch_id,
+            "duplicate_override": lineage["duplicate_override"],
             "pii_detected": len(unique_pii) > 0,
         },
     )
@@ -369,7 +704,7 @@ def load_dataset_dataframe(dataset_record: Union[Dict[str, Any], str]) -> pd.Dat
             df = pd.concat(chunks, ignore_index=True)
         else:
             df = pd.read_csv(storage_path, sep=delimiter, encoding=encoding)
-    elif ext in (".xlsx", ".xls"):
+    elif ext == ".xlsx":
         df = pd.read_excel(storage_path, engine="openpyxl")
     else:
         raise ValueError(f"Formato não suportado para carga: '{ext}'.")

@@ -19,7 +19,7 @@
     } catch {}
   </script>
   <link rel="stylesheet" href="/static/tokens.css?v=20261125-3">
-  <link rel="stylesheet" href="/static/styles.css?v=20261125-3">
+  <link rel="stylesheet" href="/static/styles.css?v=20261128-1">
 </head>
 <body>
   <a href="#main-content" class="skip-link">Pular para o conteúdo principal</a>
@@ -724,22 +724,67 @@
             <article class="surface-panel">
               <div class="panel-header">
                 <div>
-                  <h2 class="panel-title">Upload de Arquivo Local (.CSV, .XLSX, .XLS)</h2>
-                  <p class="panel-subtitle">Verificação de integridade SHA-256, inferência de tipos e mascaramento automático de PII.</p>
+                  <h2 class="panel-title">Importação em Lote de Arquivos (.CSV, .XLSX)</h2>
+                  <p class="panel-subtitle">Validação individual, hash SHA-256 anti-duplicidade, ingestão local e mascaramento automático de PII.</p>
                 </div>
               </div>
 
               <form id="form-upload-dataset" class="stack-form">
-                <label for="dataset-file-input" id="upload-dropzone" class="upload-dropzone" data-tour="import-upload">
-                  <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <div id="upload-dropzone" class="upload-dropzone" data-tour="import-upload" role="region" aria-label="Área para soltar múltiplos arquivos CSV ou XLSX">
+                  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                     <polyline points="17 8 12 3 7 8"></polyline>
                     <line x1="12" y1="3" x2="12" y2="15"></line>
                   </svg>
-                  <span class="dropzone-title">Clique para selecionar ou arraste um arquivo tabular</span>
-                  <span id="selected-file-label" class="dropzone-subtitle">Formatos aceitos: CSV (UTF-8/Latin-1), Excel (.xlsx, .xls)</span>
-                  <input type="file" id="dataset-file-input" name="file" accept=".csv,.xlsx,.xls" class="sr-only">
-                </label>
+                  <span class="dropzone-title">Adicione seus arquivos para importação</span>
+                  <span id="selected-file-label" class="dropzone-subtitle">Arraste vários arquivos aqui ou selecione-os no seu dispositivo.</span>
+                  <div id="import-policy-meta" class="import-policy-meta">
+                    <span>Formatos: CSV · XLSX</span>
+                    <span aria-hidden="true">•</span>
+                    <span>Até 50 MB / arquivo</span>
+                    <span aria-hidden="true">•</span>
+                    <span>Até 20 arquivos / lote</span>
+                  </div>
+                  <button type="button" id="btn-select-files" class="btn btn-secondary btn-sm">
+                    <span>Selecionar arquivos</span>
+                  </button>
+                  <input type="file" id="dataset-file-input" name="file" accept=".csv,.xlsx" multiple class="sr-only">
+                </div>
+
+                <!-- Resumo discreto do lote -->
+                <div id="import-batch-summary" class="import-batch-summary" hidden>
+                  <div class="batch-stat">
+                    <span class="batch-stat-label">Selecionados</span>
+                    <strong id="batch-count-total" class="batch-stat-value">0</strong>
+                  </div>
+                  <div class="batch-stat">
+                    <span class="batch-stat-label">Válidos</span>
+                    <strong id="batch-count-valid" class="batch-stat-value is-ok">0</strong>
+                  </div>
+                  <div class="batch-stat">
+                    <span class="batch-stat-label">Inválidos</span>
+                    <strong id="batch-count-invalid" class="batch-stat-value is-err">0</strong>
+                  </div>
+                  <div class="batch-stat">
+                    <span class="batch-stat-label">Aguardando</span>
+                    <strong id="batch-count-waiting" class="batch-stat-value">0</strong>
+                  </div>
+                  <div class="batch-stat">
+                    <span class="batch-stat-label">Concluídos</span>
+                    <strong id="batch-count-completed" class="batch-stat-value is-ok">0</strong>
+                  </div>
+                  <div class="batch-stat">
+                    <span class="batch-stat-label">Com erro</span>
+                    <strong id="batch-count-error" class="batch-stat-value is-err">0</strong>
+                  </div>
+                </div>
+
+                <!-- Fila compacta de arquivos -->
+                <div id="import-queue-container" class="import-queue-container" hidden>
+                  <ul id="import-queue-list" class="import-queue-list" aria-label="Fila de importação de arquivos"></ul>
+                </div>
+
+                <div id="import-ready-notice" class="import-ready-notice" hidden></div>
 
                 <div class="chunk-progress-box" id="upload-progress-container">
                   <div class="chunk-progress-labels">
@@ -753,10 +798,28 @@
 
                 <div id="import-feedback" class="inline-feedback" aria-live="polite"></div>
 
-                <button type="submit" id="btn-upload-dataset" class="btn btn-primary btn-block">
-                  <span>Enviar e Processar Dataset</span>
-                </button>
+                <div class="import-queue-controls">
+                  <div class="import-queue-controls-secondary">
+                    <button type="button" id="btn-add-more-files" class="btn btn-secondary btn-sm">
+                      <span>Adicionar arquivos</span>
+                    </button>
+                    <button type="button" id="btn-clear-queue" class="btn btn-ghost btn-sm" disabled>
+                      <span>Limpar fila</span>
+                    </button>
+                    <button type="button" id="btn-retry-failed" class="btn btn-secondary btn-sm" hidden>
+                      <span>Tentar novamente com erro</span>
+                    </button>
+                    <button type="button" id="btn-cancel-import" class="btn btn-terracotta btn-sm" hidden>
+                      <span>Cancelar importação</span>
+                    </button>
+                  </div>
+                  <button type="submit" id="btn-upload-dataset" class="btn btn-primary" disabled>
+                    <span>Importar arquivos</span>
+                  </button>
+                </div>
               </form>
+
+              <div id="import-batch-results" class="import-batch-results" aria-live="polite" hidden></div>
             </article>
 
             <!-- Datasets do Projeto Ativo -->
@@ -2069,6 +2132,7 @@
   </div>
 
   <script src="/static/onboarding.js?v=20261125-1" defer></script>
-  <script src="/static/app.js?v=20261125-1" defer></script>
+  <script src="/static/batch_import.js?v=20261128-1" defer></script>
+  <script src="/static/app.js?v=20261128-1" defer></script>
 </body>
 </html>
