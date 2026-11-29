@@ -779,28 +779,31 @@ def generate_pbip_project(
                 raise ValueError(f"A análise financeira '{aid}' não possui dataset de origem para reconciliação.")
             source_row_occurrences: Dict[tuple, int] = {}
             analysis_monthly_rows: List[Dict[str, Any]] = []
+            def _nz(val: Any) -> float:
+                return float(val) if val is not None else 0.0
+
             for m in res_data.get("monthly_series", []):
                 monthly_row = {
                     "Periodo": str(m.get("periodo", "")),
-                    "ReceitaBruta": float(m.get("receita_bruta", 0.0)),
-                    "ImpostosDevolucoes": float(m.get("impostos_devolucoes", 0.0)),
-                    "ReceitaLiquida": float(m.get("receita_liquida", 0.0)),
-                    "CustoFixo": float(m.get("custo_fixo", 0.0)),
-                    "CustoVariavel": float(m.get("custo_variavel", 0.0)),
-                    "CustoTotal": float(m.get("custo_total", 0.0)),
-                    "LucroOperacional": float(m.get("lucro_operacional", 0.0)),
-                    "EnergiaKwh": float(m.get("energia_kwh", 0.0)),
-                    "CombustivelLitros": float(m.get("combustivel_litros", 0.0)),
-                    "ResiduosGeradosKg": float(m.get("residuos_gerados_kg", 0.0)),
-                    "ResiduosRecicladosKg": float(m.get("residuos_reciclados_kg", 0.0)),
-                    "ResiduosAterroKg": max(0.0, float(m.get("residuos_gerados_kg", 0.0)) - float(m.get("residuos_reciclados_kg", 0.0))),
-                    "DevolucoesLogisticaReversaUn": float(m.get("devolucoes_logistica_reversa_un", 0.0)),
-                    "VolumeTotalEntregasUn": float(m.get("volume_total_entregas_un", 0.0)),
-                    "Scope1CO2eTons": float(m.get("scope1_co2e_tons", 0.0)),
-                    "Scope2CO2eTons": float(m.get("scope2_co2e_tons", 0.0)),
-                    "Scope3CO2eTons": float(m.get("scope3_co2e_tons", 0.0)),
-                    "TotalGrossEmissionsCO2eTons": float(m.get("total_gross_emissions_co2e_tons", 0.0)),
-                    "CreditosCarbonoTCO2e": float(m.get("creditos_carbono_tco2e", 0.0)),
+                    "ReceitaBruta": _nz(m.get("receita_bruta")),
+                    "ImpostosDevolucoes": _nz(m.get("impostos_devolucoes")),
+                    "ReceitaLiquida": _nz(m.get("receita_liquida")),
+                    "CustoFixo": _nz(m.get("custo_fixo")),
+                    "CustoVariavel": _nz(m.get("custo_variavel")),
+                    "CustoTotal": _nz(m.get("custo_total")),
+                    "LucroOperacional": _nz(m.get("lucro_operacional")),
+                    "EnergiaKwh": _nz(m.get("energia_kwh")),
+                    "CombustivelLitros": _nz(m.get("combustivel_litros")),
+                    "ResiduosGeradosKg": _nz(m.get("residuos_gerados_kg")),
+                    "ResiduosRecicladosKg": _nz(m.get("residuos_reciclados_kg")),
+                    "ResiduosAterroKg": max(0.0, _nz(m.get("residuos_gerados_kg")) - _nz(m.get("residuos_reciclados_kg"))),
+                    "DevolucoesLogisticaReversaUn": _nz(m.get("devolucoes_logistica_reversa_un")),
+                    "VolumeTotalEntregasUn": _nz(m.get("volume_total_entregas_un")),
+                    "Scope1CO2eTons": _nz(m.get("scope1_co2e_tons")),
+                    "Scope2CO2eTons": _nz(m.get("scope2_co2e_tons")),
+                    "Scope3CO2eTons": _nz(m.get("scope3_co2e_tons")),
+                    "TotalGrossEmissionsCO2eTons": _nz(m.get("total_gross_emissions_co2e_tons")),
+                    "CreditosCarbonoTCO2e": _nz(m.get("creditos_carbono_tco2e")),
                 }
                 analysis_monthly_rows.append(monthly_row)
                 source_row_id = m.get("source_row_id")
@@ -824,16 +827,17 @@ def generate_pbip_project(
 
             fin_k = res_data.get("financial_kpis", {})
             esg_k = res_data.get("esg_kpis", {})
-            source_totals = {
-                "receita_liquida_total": (
+            source_totals = {}
+            if fin_k.get("receita_liquida_total") is not None:
+                source_totals["receita_liquida_total"] = (
                     sum(row["ReceitaLiquida"] for row in analysis_monthly_rows),
-                    float(fin_k.get("receita_liquida_total", 0.0)),
-                ),
-                "total_gross_emissions_co2e_tons": (
+                    float(fin_k["receita_liquida_total"]),
+                )
+            if esg_k.get("total_gross_emissions_co2e_tons") is not None:
+                source_totals["total_gross_emissions_co2e_tons"] = (
                     sum(row["TotalGrossEmissionsCO2eTons"] for row in analysis_monthly_rows),
-                    float(esg_k.get("total_gross_emissions_co2e_tons", 0.0)),
-                ),
-            }
+                    float(esg_k["total_gross_emissions_co2e_tons"]),
+                )
             for metric, (source_total, analysis_total) in source_totals.items():
                 if abs(source_total - analysis_total) > 1e-4:
                     raise ValueError(
@@ -846,10 +850,10 @@ def generate_pbip_project(
             simulation_rows.append({
                 "IdSimulacao": aid,
                 "CenarioNome": str(an.get("prompt_text", "Cenário What-If")),
-                "EconomiaProjetadaBRL": float(sim_sc.get("projected_cost_savings_brl", 0.0)),
-                "EmissoesEvitadasTCO2e": float(sim_sc.get("projected_emissions_avoided_co2e_tons", 0.0)),
-                "InvestimentoAmbientalBRL": float(sim_sc.get("environmental_investment_brl", 0.0)),
-                "NovaEmissaoTotalTCO2e": float(sim_sc.get("projected_total_gross_emissions_co2e_tons", 0.0)),
+                "EconomiaProjetadaBRL": float(sim_sc.get("projected_cost_savings_brl") or 0.0),
+                "EmissoesEvitadasTCO2e": float(sim_sc.get("projected_emissions_avoided_co2e_tons") or 0.0),
+                "InvestimentoAmbientalBRL": float(sim_sc.get("environmental_investment_brl") or 0.0),
+                "NovaEmissaoTotalTCO2e": float(sim_sc.get("projected_total_gross_emissions_co2e_tons") or 0.0),
             })
 
         # Fatos Preditivos
@@ -1017,6 +1021,58 @@ def generate_pbip_project(
     with open(static_res_dir / "EcoBITheme.json", "w", encoding="utf-8") as f:
         json.dump(theme_content, f, indent=2, ensure_ascii=False)
 
+    # metadata.json com proveniência, hashes SHA-256, fatores e limitações reais
+    source_datasets_meta: List[Dict[str, Any]] = []
+    seen_ds_ids = set()
+    included_types = set()
+    factors_meta: List[Dict[str, Any]] = []
+    limitations_meta: List[str] = []
+    for aid in analysis_ids:
+        an = analyses_map[aid]
+        included_types.add(an.get("analysis_type", ""))
+        ds_id = an.get("dataset_id")
+        if ds_id and ds_id not in seen_ds_ids:
+            seen_ds_ids.add(ds_id)
+            ds_rec = database.get_dataset(ds_id)
+            if ds_rec:
+                source_datasets_meta.append({
+                    "dataset_id": ds_rec["id"],
+                    "filename": ds_rec.get("filename"),
+                    "sha256": ds_rec.get("file_hash"),
+                    "row_count": ds_rec.get("row_count"),
+                })
+        res_raw = an.get("result_json", {})
+        res_obj = json.loads(res_raw) if isinstance(res_raw, str) else (res_raw or {})
+        for ef in res_obj.get("emission_factors_used") or []:
+            if ef not in factors_meta:
+                factors_meta.append(ef)
+        for lim in res_obj.get("limitations") or []:
+            if lim not in limitations_meta:
+                limitations_meta.append(str(lim))
+
+    measures_included = []
+    if "financial_esg" in included_types or "financial" in included_types or "esg" in included_types:
+        measures_included.extend([m["name"] for m in OPERATIONAL_DAX_MEASURES])
+    if "predictive" in included_types:
+        measures_included.extend([m["name"] for m in PREDICTIVE_DAX_MEASURES])
+    if "scenario" in included_types:
+        measures_included.extend([m["name"] for m in SIMULATION_DAX_MEASURES])
+
+    provenance_metadata = {
+        "project_id": project_id,
+        "report_title": report_title,
+        "generated_at": database.utc_now_iso(),
+        "engine_version": "2.0.0",
+        "analyses_included": analysis_ids,
+        "analysis_types": sorted(included_types),
+        "source_datasets": source_datasets_meta,
+        "emission_factors_used": factors_meta,
+        "measures_included": measures_included,
+        "limitations": limitations_meta,
+    }
+    with open(bundle_dir / "metadata.json", "w", encoding="utf-8") as f:
+        json.dump(provenance_metadata, f, indent=2, ensure_ascii=False)
+
     # 5. Validação Determinística do Bundle Gerado
     val_result = validate_pbip_bundle(bundle_dir, expected_kpis=expected_kpis_for_check if expected_kpis_for_check else None)
     if not val_result["valid"]:
@@ -1083,5 +1139,7 @@ def generate_pbip_project(
         "structure_valid": True,
         "reconciliation": val_result.get("reconciled_kpis", {}),
         "analyses_included": analysis_ids,
+        "measures_included": measures_included,
+        "metadata": provenance_metadata,
         "created_at": pbi_record["created_at"],
     }

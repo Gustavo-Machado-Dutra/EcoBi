@@ -68,11 +68,6 @@ def _resolve_dataset_path(storage_path_str: str) -> Path:
     if p_repo.exists():
         return p_repo
 
-    filename = Path(storage_path_str).name
-    p_samples = repo_root / "samples" / filename
-    if p_samples.exists():
-        return p_samples
-
     return p_repo
 
 
@@ -415,10 +410,14 @@ def validate_analysis(
         s1 = _parse_numeric_value(esg_kpis.get("scope1_co2e_tons"))
         s2 = _parse_numeric_value(esg_kpis.get("scope2_co2e_tons"))
         s3 = _parse_numeric_value(esg_kpis.get("scope3_co2e_tons"))
-        total_emiss = _parse_numeric_value(esg_kpis.get("total_emissions_co2e_tons"))
+        total_emiss = _parse_numeric_value(
+            esg_kpis.get("total_gross_emissions_co2e_tons")
+            if esg_kpis.get("total_gross_emissions_co2e_tons") is not None
+            else esg_kpis.get("total_emissions_co2e_tons")
+        )
 
         has_scope_breakdown = not (np.isnan(s1) and np.isnan(s2) and np.isnan(s3))
-        if not has_scope_breakdown:
+        if not has_scope_breakdown and not np.isnan(total_emiss):
             rules_checked.append({
                 "rule": "REG-ESG-01",
                 "description": "Segregação individual de Escopos 1, 2 e 3",
@@ -426,12 +425,20 @@ def validate_analysis(
                 "details": "Emissões consolidadas não apresentam o detalhamento individual por Escopo do GHG Protocol.",
             })
             discrepancies.append({"rule": "REG-ESG-01", "issue": "Ausência de segregação de escopos"})
+        elif not has_scope_breakdown:
+            rules_checked.append({
+                "rule": "REG-ESG-01",
+                "description": "Segregação individual de Escopos 1, 2 e 3",
+                "status": "WARNING",
+                "details": "Dados de atividade GEE (combustível, energia, transporte) ausentes neste dataset.",
+            })
+            caveats.append("Inventário GEE indisponível por ausência de colunas de atividade ambiental na base.")
         else:
             rules_checked.append({
                 "rule": "REG-ESG-01",
                 "description": "Segregação individual de Escopos 1, 2 e 3",
                 "status": "PASSED",
-                "details": f"Escopos devidamente desagregados: Escopo 1={s1} t, Escopo 2={s2} t, Escopo 3={s3} t.",
+                "details": f"Escopos devidamente desagregados: Escopo 1={s1 if not np.isnan(s1) else 'N/D'} t, Escopo 2={s2 if not np.isnan(s2) else 'N/D'} t, Escopo 3={s3 if not np.isnan(s3) else 'N/D'} t.",
             })
 
         # REG-ESG-02: Vedação Absoluta de Compensação Direta de Créditos de Carbono em Emissões Brutas

@@ -20,13 +20,37 @@ def test_onboarding_controller_is_served_as_local_static_asset(client: TestClien
     assert 'view-scheduler' in response.text
 
 
-def test_quick_demo_session_uses_analyst_role(client: TestClient) -> None:
-    response = client.get("/static/app.js")
+def test_demo_triggers_removed_and_session_defaults_to_analyst(client: TestClient) -> None:
+    shell = client.get("/")
+    assert shell.status_code == 200
+    for forbidden_id in (
+        "btn-quick-demo-session",
+        "btn-run-guided-demo",
+        "btn-load-sample-piloto",
+        "btn-load-sample-adverso",
+        "btn-load-sample-curto",
+        "btn-sim-preset-green",
+        "btn-sync-watched-samples",
+        "Carlos Silva",
+        "carlos.silva@ecovarejo.com.br",
+    ):
+        assert forbidden_id not in shell.text
 
-    assert response.status_code == 200
-    marker = 'document.getElementById("btn-quick-demo-session")'
-    start = response.text.index(marker)
-    snippet = response.text[start : start + 400]
+    app_js = client.get("/static/app.js")
+    assert app_js.status_code == 200
+    for forbidden_marker in (
+        "btn-quick-demo-session",
+        "btn-run-guided-demo",
+        "btn-load-sample-piloto",
+        "btn-sync-watched-samples",
+        "loadSampleDataset",
+        "Carlos Silva",
+    ):
+        assert forbidden_marker not in app_js.text
+
+    marker = 'document.getElementById("form-session-auth")'
+    start = app_js.text.index(marker)
+    snippet = app_js.text[start : start + 400]
     assert '"analyst"' in snippet
     assert '"admin"' not in snippet
 

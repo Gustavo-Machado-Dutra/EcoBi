@@ -157,9 +157,17 @@
     impostos_devolucoes: "impostos_devolucoes — Impostos e devoluções (R$)",
     custo_fixo: "custo_fixo — Custos fixos estruturais (R$)",
     custo_variavel: "custo_variavel — Custos variáveis operacionais (R$)",
+    despesas_operacionais: "despesas_operacionais — Despesas operacionais (R$)",
     unidades_vendidas: "unidades_vendidas — Unidades comercializadas (un)",
+    quantidade_produzida: "quantidade_produzida — Quantidade produzida (un/t)",
+    preco_unitario: "preco_unitario — Preço unitário (R$)",
+    centro_custo: "centro_custo — Centro de custo",
+    unidade_operacional: "unidade_operacional — Unidade / filial operacional",
     energia_kwh: "energia_kwh — Consumo elétrico adquirido SIN (kWh - Escopo 2)",
+    consumo_agua_m3: "consumo_agua_m3 — Consumo de água (m³)",
     combustivel_litros: "combustivel_litros — Combustível fóssil direto (L - Escopo 1)",
+    transporte_tkm: "transporte_tkm — Transporte de carga (t.km - Escopo 3)",
+    materia_prima_kg: "materia_prima_kg — Matéria-prima consumida (kg)",
     residuos_gerados_kg: "residuos_gerados_kg — Resíduos sólidos gerados (kg)",
     residuos_reciclados_kg: "residuos_reciclados_kg — Resíduos reciclados (kg)",
     devolucoes_logistica_reversa_un: "devolucoes_logistica_reversa_un — Logística reversa (un)",
@@ -184,8 +192,8 @@
   const state = {
     currentView: "view-dashboard",
     sessionToken: localStorage.getItem(STORAGE_KEYS.SESSION_TOKEN) || "",
-    operatorName: localStorage.getItem(STORAGE_KEYS.OPERATOR_NAME) || "Carlos Silva",
-    operatorEmail: localStorage.getItem(STORAGE_KEYS.OPERATOR_EMAIL) || "carlos.silva@ecovarejo.com.br",
+    operatorName: localStorage.getItem(STORAGE_KEYS.OPERATOR_NAME) || "",
+    operatorEmail: localStorage.getItem(STORAGE_KEYS.OPERATOR_EMAIL) || "",
     operatorRole: localStorage.getItem(STORAGE_KEYS.OPERATOR_ROLE) || "analyst",
     projects: [],
     activeProjectId: localStorage.getItem(STORAGE_KEYS.ACTIVE_PROJECT_ID) || "",
@@ -193,10 +201,13 @@
     activeDatasetId: localStorage.getItem(STORAGE_KEYS.ACTIVE_DATASET_ID) || "",
     sampleData: null,
     qualityReport: null,
+    dictionaryAssessment: null,
     columnMappings: {},
+    emissionFactors: [],
     financialEsgAnalysis: null,
     predictiveAnalysis: null,
     simulationResult: null,
+    simulations: [],
     analyses: [],
     validations: [],
     powerbiReports: [],
@@ -312,12 +323,13 @@
     const fetchOptions = Object.assign({}, options, { headers });
     const response = await fetch(path, fetchOptions);
 
-    // Se receber 401 e ainda não tentamos auto-sessão, cria sessão demo local transparente
+    // Se receber 401, tenta renovar apenas se já houver operador real configurado
     if (response.status === 401 && !options._retriedAuth && path !== "/api/auth/session") {
       const autoOk = await ensureLocalSession(true);
       if (autoOk) {
         return apiRequest(path, Object.assign({}, options, { _retriedAuth: true }));
       }
+      openSessionModal();
     }
 
     let payload = null;
@@ -356,8 +368,8 @@
   function updateSessionUI() {
     const opNameEl = document.getElementById("topbar-operator-name");
     const opRoleEl = document.getElementById("topbar-operator-role");
-    if (opNameEl) opNameEl.textContent = state.operatorName || "Operador Local";
-    if (opRoleEl) opRoleEl.textContent = state.operatorRole || "analyst";
+    if (opNameEl) opNameEl.textContent = state.operatorName || "Sessão não iniciada";
+    if (opRoleEl) opRoleEl.textContent = state.sessionToken ? (state.operatorRole || "analyst") : "visitante";
 
     const nameInput = document.getElementById("session-operator-name");
     const emailInput = document.getElementById("session-operator-email");
@@ -428,27 +440,34 @@
           return true;
         }
       } catch (_) {
-        // Prossegue para criar nova sessão
+        // Prossegue para verificação abaixo
+      }
+      state.sessionToken = "";
+      localStorage.removeItem(STORAGE_KEYS.SESSION_TOKEN);
+    }
+
+    if (state.operatorName && state.operatorEmail) {
+      try {
+        await createSessionRequest(
+          state.operatorName,
+          state.operatorEmail,
+          state.operatorRole || "analyst",
+          true
+        );
+        if (!silent) {
+          showToast("Sessão local autenticada com consentimento LGPD registrado.");
+        }
+        return true;
+      } catch (_) {
+        // Abre modal de sessão para reautenticação explícita
       }
     }
 
-    try {
-      await createSessionRequest(
-        state.operatorName || "Carlos Silva",
-        state.operatorEmail || "carlos.silva@ecovarejo.com.br",
-        state.operatorRole || "admin",
-        true
-      );
-      if (!silent) {
-        showToast("Sessão local autenticada com consentimento LGPD registrado.");
-      }
-      return true;
-    } catch (err) {
-      if (!silent) {
-        openSessionModal();
-      }
-      return false;
+    updateSessionUI();
+    if (!silent) {
+      openSessionModal();
     }
+    return false;
   }
 
   // ==========================================================================
@@ -510,8 +529,14 @@
       if (state.activeDatasetId) loadDatasetSample(state.activeDatasetId);
     } else if (viewId === "view-quality") {
       if (state.activeDatasetId) loadQualityReport(state.activeDatasetId);
+    } else if (viewId === "view-assistant") {
+      loadEmissionFactors();
     } else if (viewId === "view-predictive") {
+      syncPredictiveTargetOptions();
       renderPredictiveChart();
+    } else if (viewId === "view-simulator") {
+      loadSimulationsHistory(true);
+      syncSimulationBaselineUI();
     } else if (viewId === "view-validation") {
       loadValidations();
     } else if (viewId === "view-powerbi") {
@@ -764,10 +789,12 @@
     state.datasets = [];
     state.sampleData = null;
     state.qualityReport = null;
+    state.dictionaryAssessment = null;
     state.columnMappings = {};
     state.financialEsgAnalysis = null;
     state.predictiveAnalysis = null;
     state.simulationResult = null;
+    state.simulations = [];
     state.analyses = [];
     state.validations = [];
     state.powerbiReports = [];
@@ -776,6 +803,9 @@
     state.chatHistory = [];
     localStorage.setItem(STORAGE_KEYS.ACTIVE_DATASET_ID, "");
     syncDatasetSelector();
+    syncPredictiveTargetOptions();
+    syncSimulationBaselineUI();
+    renderSimulationsHistory();
     updateDashboardKPIs();
   }
 
@@ -858,7 +888,7 @@
     if (filtered.length === 0) {
       grid.innerHTML = `
         <article class="surface-panel">
-          <p class="empty-state-text">Nenhum projeto encontrado. Utilize o formulário ao lado para criar um projeto corporativo.</p>
+          <p class="empty-state-text">Nenhum projeto cadastrado. Comece criando seu primeiro projeto corporativo.</p>
         </article>
       `;
       return;
@@ -1412,76 +1442,9 @@
     await loadProjects();
     if (state.activeProjectId) return state.activeProjectId;
 
-    // Cria projeto padrão automaticamente caso o banco esteja vazio
-    const created = await apiRequest("/api/projects", {
-      method: "POST",
-      body: JSON.stringify({
-        name: "EcoVarejo Sustentável 2026",
-        sector: "Varejo / E-commerce Sustentável",
-        currency: "BRL",
-        retention_days: 365,
-        description: "Projeto piloto de inteligência financeira, preditiva e inventário GEE (GHG Protocol).",
-      }),
-    });
-    const newId = created.id || created.project_id;
-    await loadProjects();
-    await setActiveProject(newId, false);
-    return newId;
-  }
-
-  async function loadSampleDataset(sampleKey, sampleLabel) {
-    try {
-      const projectId = await ensureActiveProjectForAction();
-      setInlineFeedback("import-feedback", `Carregando base "${sampleLabel}" com verificação SHA-256 e proteção PII...`);
-
-      const progBar = document.getElementById("upload-progress-bar");
-      const progPct = document.getElementById("upload-pct-text");
-      const progStatus = document.getElementById("upload-status-text");
-      if (progBar) progBar.style.width = "60%";
-      if (progPct) progPct.textContent = "60%";
-      if (progStatus) progStatus.textContent = `Processando ${sampleLabel}...`;
-
-      const filenameMap = {
-        piloto: "ecobi_varejo_piloto.csv",
-        adversos: "ecobi_dados_adversos.csv",
-        curto: "ecobi_curto_insuficiente.csv",
-      };
-
-      const res = await apiRequest(
-        `/api/projects/${encodeURIComponent(projectId)}/datasets/load-sample?sample=${encodeURIComponent(
-          sampleKey
-        )}&sample_name=${encodeURIComponent(sampleKey)}`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            sample_name: sampleKey,
-            sample: sampleKey,
-            sample_type: sampleKey,
-            filename: filenameMap[sampleKey] || "ecobi_varejo_piloto.csv",
-          }),
-        }
-      );
-
-      if (progBar) progBar.style.width = "100%";
-      if (progPct) progPct.textContent = "100%";
-      if (progStatus) progStatus.textContent = `Base ${sampleLabel} ingerida com sucesso!`;
-
-      const dsRecord = res.dataset || res;
-      upsertDatasetInState(dsRecord);
-
-      await Promise.all([
-        loadDatasetSample(state.activeDatasetId, true),
-        loadQualityReport(state.activeDatasetId, true),
-      ]);
-
-      setInlineFeedback("import-feedback", `Base "${sampleLabel}" carregada e auditada com sucesso!`);
-      showToast(`Dataset "${dsRecord.filename || sampleLabel}" carregado no projeto ativo.`);
-      return dsRecord;
-    } catch (err) {
-      setInlineFeedback("import-feedback", `Falha ao carregar base de exemplo: ${err.message}`, true);
-      showToast(`Erro ao carregar sample: ${err.message}`, true);
-      return null;
-    }
+    showToast("Crie ou selecione um projeto corporativo antes de executar esta operação.", true);
+    switchView("view-projects");
+    return null;
   }
 
   async function loadDatasetSample(datasetId, silent = false) {
@@ -1581,17 +1544,150 @@
     const projectId = state.activeProjectId;
 
     try {
-      const res = await apiRequest(
-        `/api/projects/${encodeURIComponent(projectId)}/quality?dataset_id=${encodeURIComponent(dsId)}`
-      );
+      const [res, dictRes] = await Promise.all([
+        apiRequest(`/api/projects/${encodeURIComponent(projectId)}/quality?dataset_id=${encodeURIComponent(dsId)}`),
+        apiRequest(`/api/projects/${encodeURIComponent(projectId)}/datasets/dictionary?dataset_id=${encodeURIComponent(dsId)}`).catch(() => null),
+      ]);
       if (projectId !== state.activeProjectId || dsId !== state.activeDatasetId) return;
       state.qualityReport = res;
+      state.dictionaryAssessment = dictRes;
+      if (res && res.mappings) {
+        state.columnMappings = res.mappings;
+      }
       renderQualityView(res);
+      renderDictionaryAssessment(dictRes);
+      syncPredictiveTargetOptions();
       updateDashboardKPIs();
     } catch (err) {
       if (!silent) {
         showToast(`Erro ao obter relatório de qualidade: ${err.message}`, true);
       }
+    }
+  }
+
+  function renderDictionaryAssessment(assessment) {
+    const finBadge = document.getElementById("dict-ready-financial");
+    const esgBadge = document.getElementById("dict-ready-esg");
+    const predBadge = document.getElementById("dict-ready-predictive");
+    const simBadge = document.getElementById("dict-ready-simulation");
+    const tbody = document.getElementById("quality-dictionary-tbody");
+
+    if (!assessment) {
+      if (finBadge) { finBadge.textContent = "Financeiro: Aguardando"; finBadge.className = "badge badge-neutral"; }
+      if (esgBadge) { esgBadge.textContent = "ESG/GHG: Aguardando"; esgBadge.className = "badge badge-neutral"; }
+      if (predBadge) { predBadge.textContent = "Preditivo: Aguardando"; predBadge.className = "badge badge-neutral"; }
+      if (simBadge) { simBadge.textContent = "Simulador: Aguardando"; simBadge.className = "badge badge-neutral"; }
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Selecione ou importe um dataset para auditar o dicionário de dados.</td></tr>`;
+      }
+      return;
+    }
+
+    const r = assessment.readiness || {};
+    const applyBadge = (el, label, meta) => {
+      if (!el) return;
+      const ok = Boolean(meta && meta.ready);
+      el.textContent = `${label}: ${ok ? "Pronto" : "Incompleto"}`;
+      el.className = `badge ${ok ? "badge-approved" : "badge-warning"}`;
+      if (meta && meta.reason) el.title = String(meta.reason);
+    };
+    applyBadge(finBadge, "Financeiro", r.financial);
+    applyBadge(esgBadge, "ESG/GHG", r.esg);
+    applyBadge(predBadge, "Preditivo", r.predictive);
+    applyBadge(simBadge, "Simulador", r.simulation);
+
+    const fields = Array.isArray(assessment.fields) ? assessment.fields : [];
+    if (!tbody) return;
+    if (fields.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Nenhum campo do dicionário avaliado neste dataset.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = fields
+      .map((item) => {
+        const mappedCol = item.mapped_column || "—";
+        const statusCode = String(item.status || "AUSENTE").toUpperCase();
+        const badgeClass =
+          statusCode === "OK"
+            ? "badge-approved"
+            : statusCode === "INCOMPLETO"
+            ? "badge-warning"
+            : statusCode === "TIPO_INCOMPATIVEL"
+            ? "badge-rejected"
+            : "badge-neutral";
+        const statusLabel =
+          statusCode === "OK"
+            ? "OK"
+            : statusCode === "INCOMPLETO"
+            ? "Incompleto"
+            : statusCode === "TIPO_INCOMPATIVEL"
+            ? "Tipo incompatível"
+            : "Ausente";
+        const typeNote =
+          item.mapped_column && item.detected_type
+            ? ` (${item.detected_type}, ${formatNumber(item.null_pct ?? 0, 1)}% nulos)`
+            : "";
+        return `
+          <tr>
+            <td><strong>${escapeHtml(item.label || item.expected_field)}</strong><br><small class="field-help">${escapeHtml(item.expected_field)} (${escapeHtml(item.domain || "geral")})</small></td>
+            <td><code class="hash-code">${escapeHtml(mappedCol)}</code><small class="field-help">${escapeHtml(typeNote)}</small></td>
+            <td><span class="badge ${badgeClass}">${escapeHtml(statusLabel)}</span></td>
+            <td><small>${escapeHtml(item.description || "Indicador calculado quando a coluna estiver presente.")}</small></td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  function syncPredictiveTargetOptions() {
+    const select = document.getElementById("pred-target-col");
+    if (!select) return;
+    const prevVal = select.value;
+
+    const summary = safeJsonParse(state.qualityReport?.summary_json || state.qualityReport?.summary, {}) || {};
+    const colProfiles = summary.column_profiles || {};
+    const mappings = state.columnMappings || state.qualityReport?.mappings || {};
+    const numericCols = [];
+
+    Object.keys(colProfiles).forEach((colName) => {
+      const dtype = String(colProfiles[colName]?.dtype || "").toLowerCase();
+      if (dtype.includes("int") || dtype.includes("float") || dtype.includes("double") || dtype.includes("number")) {
+        const canonName = mappings[colName] || colName;
+        if (canonName !== "periodo") {
+          numericCols.push({ raw: colName, target: canonName });
+        }
+      }
+    });
+
+    if (numericCols.length === 0 && Array.isArray(state.dictionaryAssessment?.numeric_candidates)) {
+      state.dictionaryAssessment.numeric_candidates.forEach((c) => {
+        numericCols.push({ raw: c, target: c });
+      });
+    }
+
+    const uniqueTargets = [];
+    const seen = new Set();
+    numericCols.forEach((c) => {
+      if (!seen.has(c.target)) {
+        seen.add(c.target);
+        uniqueTargets.push(c);
+      }
+    });
+
+    if (uniqueTargets.length === 0) {
+      select.innerHTML = `<option value="">Importe um dataset numérico para selecionar a variável alvo...</option>`;
+      return;
+    }
+
+    select.innerHTML = uniqueTargets
+      .map((item) => {
+        const label = CANONICAL_COLUMNS_SPEC[item.target] || item.target;
+        return `<option value="${escapeHtml(item.target)}">${escapeHtml(label)}</option>`;
+      })
+      .join("");
+
+    if (prevVal && seen.has(prevVal)) {
+      select.value = prevVal;
     }
   }
 
@@ -1764,29 +1860,82 @@
   // ==========================================================================
   // 10. TELA 5: ANÁLISE FINANCEIRA/ESG DETERMINÍSTICA & ASSISTENTE IA
   // ==========================================================================
+  async function loadEmissionFactors(silent = true) {
+    try {
+      const res = await apiRequest("/api/emission-factors");
+      const list = Array.isArray(res?.factors) ? res.factors : [];
+      state.emissionFactors = list;
+      const select = document.getElementById("esg-factor-source");
+      if (!select) return list;
+
+      const prevVal = select.value;
+      const bySource = new Map();
+      list.forEach((f) => {
+        const src = String(f.source || f.emission_factor_source || "").trim();
+        if (!src) return;
+        bySource.set(src, (bySource.get(src) || 0) + 1);
+      });
+
+      if (bySource.size === 0) {
+        select.innerHTML = `<option value="">Nenhum fator cadastrado no banco</option>`;
+        return list;
+      }
+
+      select.innerHTML = Array.from(bySource.entries())
+        .map(
+          ([src, cnt]) =>
+            `<option value="${escapeHtml(src)}">${escapeHtml(src)} (${cnt} fator${cnt > 1 ? "es" : ""})</option>`
+        )
+        .join("");
+
+      if (prevVal && bySource.has(prevVal)) {
+        select.value = prevVal;
+      }
+      return list;
+    } catch (err) {
+      if (!silent) {
+        showToast(`Aviso ao carregar fatores de emissão: ${err.message}`, true);
+      }
+      return [];
+    }
+  }
+
   async function executeFinancialEsgAnalysis() {
     try {
       const projectId = await ensureActiveProjectForAction();
+      if (!projectId) return null;
       if (!state.activeDatasetId) {
-        await loadSampleDataset("piloto", "Piloto Varejo Sustentável");
+        setInlineFeedback(
+          "esg-analysis-feedback",
+          "Importe os dados da sua empresa antes de executar a análise financeira e ESG.",
+          true
+        );
+        showToast("Importe um dataset real no projeto antes de calcular indicadores.", true);
+        switchView("view-import");
+        return null;
       }
 
-      const periodStart = document.getElementById("esg-period-start")?.value || "2024-01";
-      const periodEnd = document.getElementById("esg-period-end")?.value || "2025-12";
-      const factorSource = document.getElementById("esg-factor-source")?.value || "GHG_PROTOCOL_BRASIL_2025";
+      const periodStart = document.getElementById("esg-period-start")?.value?.trim() || null;
+      const periodEnd = document.getElementById("esg-period-end")?.value?.trim() || null;
+      const factorSource =
+        document.getElementById("esg-factor-source")?.value ||
+        state.emissionFactors?.[0]?.source ||
+        undefined;
 
       setInlineFeedback("esg-analysis-feedback", "Executando cálculo determinístico via Python/Pandas...");
+
+      const payload = {
+        dataset_id: state.activeDatasetId,
+        period_start: periodStart,
+        period_end: periodEnd,
+      };
+      if (factorSource) payload.emission_factor_source = factorSource;
 
       const res = await apiRequest(
         `/api/projects/${encodeURIComponent(projectId)}/analyze/financial-esg`,
         {
           method: "POST",
-          body: JSON.stringify({
-            dataset_id: state.activeDatasetId,
-            period_start: periodStart,
-            period_end: periodEnd,
-            emission_factor_source: factorSource,
-          }),
+          body: JSON.stringify(payload),
         }
       );
 
@@ -1796,12 +1945,17 @@
         state.analyses = persistedAnalyses.analyses;
       }
       renderFinancialEsgResults(res);
+      syncSimulationBaselineUI();
+      syncPredictiveTargetOptions();
       updateDashboardKPIs();
       await loadValidations(true);
 
+      const unavailCount = Array.isArray(res.unavailable_indicators) ? res.unavailable_indicators.length : 0;
       setInlineFeedback(
         "esg-analysis-feedback",
-        `Cálculo determinístico concluído (ID: ${res.analysis_id || res.id || "auditado"}). Escopos 1, 2 e 3 segregados de créditos de carbono.`
+        unavailCount > 0
+          ? `Cálculo concluído (ID: ${res.analysis_id || res.id || "auditado"}) com ${unavailCount} indicador(es) indisponível(is) por colunas ausentes.`
+          : `Cálculo determinístico concluído (ID: ${res.analysis_id || res.id || "auditado"}). Escopos 1, 2 e 3 segregados de créditos de carbono.`
       );
       showToast("Análise Financeira & ESG calculada e validada com sucesso!");
       return res;
@@ -1814,37 +1968,42 @@
 
   function renderFinancialEsgResults(res) {
     if (!res) return;
+    const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
     const fin = res.financial_kpis || (res.result && res.result.financial_kpis) || {};
     const op = res.operational_kpis || (res.result && res.result.operational_kpis) || {};
     const esg = res.esg_kpis || (res.result && res.result.esg_kpis) || {};
 
-    const grossRev = Number(fin.receita_bruta_total ?? fin.total_revenue ?? 0);
-    const netRev = Number(fin.receita_liquida_total ?? fin.total_revenue ?? grossRev);
-    const totalCost = Number(fin.custo_total ?? fin.total_cost ?? 0);
-    const profit = Number(fin.lucro_operacional_total ?? fin.gross_margin ?? netRev - totalCost);
-    const marginPct = Number(fin.margem_liquida_pct ?? fin.gross_margin_percentage ?? 0);
+    const grossRev = fin.receita_bruta_total ?? fin.total_revenue;
+    const netRev = fin.receita_liquida_total ?? fin.total_revenue;
+    const totalCost = fin.custo_total ?? fin.total_cost;
+    const profit = fin.lucro_operacional_total ?? fin.gross_margin;
+    const marginPct = fin.margem_liquida_pct ?? fin.gross_margin_percentage;
 
-    const sc1 = Number(esg.scope1_co2e_tons ?? 0);
-    const sc2 = Number(esg.scope2_co2e_tons ?? 0);
-    const sc3 = Number(esg.scope3_co2e_tons ?? 0);
-    const totalGross = Number(
-      esg.total_gross_emissions_co2e_tons ?? esg.total_emissions_co2e_tons ?? sc1 + sc2 + sc3
-    );
-    const credits = Number(esg.carbon_credits_acquired_tco2e ?? esg.creditos_carbono_tco2e ?? 0);
-    const recPct = Number(esg.taxa_reciclagem_pct ?? 0);
-    const revLogPct = Number(op.taxa_logistica_reversa_pct ?? 0);
-    const engInt = Number(esg.intensidade_energetica_kwh_por_mil_brl ?? 0);
-    const carbInt = Number(esg.carbon_intensity_kg_per_brl_revenue ?? 0);
+    const sc1 = esg.scope1_co2e_tons;
+    const sc2 = esg.scope2_co2e_tons;
+    const sc3 = esg.scope3_co2e_tons;
+    const totalGross = esg.total_gross_emissions_co2e_tons ?? esg.total_emissions_co2e_tons;
+    const credits = esg.carbon_credits_acquired_tco2e ?? esg.creditos_carbono_tco2e;
+    const recPct = esg.taxa_reciclagem_pct;
+    const revLogPct = op.taxa_logistica_reversa_pct;
+    const engInt = esg.intensidade_energetica_kwh_por_mil_brl;
+    const carbInt = esg.carbon_intensity_kg_per_brl_revenue;
 
     const elGross = document.getElementById("fin-res-gross-rev");
     const elNet = document.getElementById("fin-res-net-rev");
     const elCost = document.getElementById("fin-res-total-cost");
     const elProfit = document.getElementById("fin-res-profit");
 
-    if (elGross) elGross.textContent = formatCurrency(grossRev);
-    if (elNet) elNet.textContent = formatCurrency(netRev);
-    if (elCost) elCost.textContent = formatCurrency(totalCost);
-    if (elProfit) elProfit.textContent = `${formatCurrency(profit)} (${formatNumber(marginPct, 1)}%)`;
+    if (elGross) elGross.textContent = isNum(grossRev) ? formatCurrency(Number(grossRev)) : "Indisponível";
+    if (elNet) elNet.textContent = isNum(netRev) ? formatCurrency(Number(netRev)) : "Indisponível";
+    if (elCost) elCost.textContent = isNum(totalCost) ? formatCurrency(Number(totalCost)) : "Indisponível";
+    if (elProfit) {
+      elProfit.textContent = isNum(profit)
+        ? isNum(marginPct)
+          ? `${formatCurrency(Number(profit))} (${formatNumber(Number(marginPct), 1)}%)`
+          : formatCurrency(Number(profit))
+        : "Indisponível";
+    }
 
     const elSc1 = document.getElementById("esg-res-scope1");
     const elSc2 = document.getElementById("esg-res-scope2");
@@ -1854,15 +2013,22 @@
     const bar2 = document.getElementById("esg-bar-scope2");
     const bar3 = document.getElementById("esg-bar-scope3");
 
-    const denom = totalGross > 0 ? totalGross : 1;
-    if (elSc1) elSc1.textContent = `${formatNumber(sc1, 3)} tCO2e (${formatNumber((sc1 / denom) * 100, 1)}%)`;
-    if (elSc2) elSc2.textContent = `${formatNumber(sc2, 3)} tCO2e (${formatNumber((sc2 / denom) * 100, 1)}%)`;
-    if (elSc3) elSc3.textContent = `${formatNumber(sc3, 3)} tCO2e (${formatNumber((sc3 / denom) * 100, 1)}%)`;
-    if (elTot) elTot.textContent = `${formatNumber(totalGross, 3)} tCO2e`;
+    const denom = isNum(totalGross) && Number(totalGross) > 0 ? Number(totalGross) : 0;
+    const fmtScope = (v) =>
+      isNum(v)
+        ? denom > 0
+          ? `${formatNumber(Number(v), 3)} tCO2e (${formatNumber((Number(v) / denom) * 100, 1)}%)`
+          : `${formatNumber(Number(v), 3)} tCO2e`
+        : "Indisponível";
 
-    if (bar1) bar1.style.width = `${Math.min(100, (sc1 / denom) * 100)}%`;
-    if (bar2) bar2.style.width = `${Math.min(100, (sc2 / denom) * 100)}%`;
-    if (bar3) bar3.style.width = `${Math.min(100, (sc3 / denom) * 100)}%`;
+    if (elSc1) elSc1.textContent = fmtScope(sc1);
+    if (elSc2) elSc2.textContent = fmtScope(sc2);
+    if (elSc3) elSc3.textContent = fmtScope(sc3);
+    if (elTot) elTot.textContent = isNum(totalGross) ? `${formatNumber(Number(totalGross), 3)} tCO2e` : "Indisponível";
+
+    if (bar1) bar1.style.width = isNum(sc1) && denom > 0 ? `${Math.min(100, (Number(sc1) / denom) * 100)}%` : "0%";
+    if (bar2) bar2.style.width = isNum(sc2) && denom > 0 ? `${Math.min(100, (Number(sc2) / denom) * 100)}%` : "0%";
+    if (bar3) bar3.style.width = isNum(sc3) && denom > 0 ? `${Math.min(100, (Number(sc3) / denom) * 100)}%` : "0%";
 
     const elCred = document.getElementById("esg-res-credits");
     const elRec = document.getElementById("esg-res-recycling");
@@ -1870,20 +2036,51 @@
     const elEngInt = document.getElementById("esg-res-energy-int");
     const elCarbInt = document.getElementById("esg-res-carbon-int");
 
-    if (elCred) elCred.textContent = `${formatNumber(credits, 2)} tCO2e`;
-    if (elRec) elRec.textContent = `${formatNumber(recPct, 1)}%`;
-    if (elRev) elRev.textContent = `${formatNumber(revLogPct, 2)}%`;
-    if (elEngInt) elEngInt.textContent = `${formatNumber(engInt, 2)} kWh/mil R$`;
-    if (elCarbInt) elCarbInt.textContent = `${formatNumber(carbInt, 4)} kg/R$`;
+    if (elCred) elCred.textContent = isNum(credits) ? `${formatNumber(Number(credits), 2)} tCO2e` : "Indisponível";
+    if (elRec) elRec.textContent = isNum(recPct) ? `${formatNumber(Number(recPct), 1)}%` : "Indisponível";
+    if (elRev) elRev.textContent = isNum(revLogPct) ? `${formatNumber(Number(revLogPct), 2)}%` : "Indisponível";
+    if (elEngInt) elEngInt.textContent = isNum(engInt) ? `${formatNumber(Number(engInt), 2)} kWh/mil R$` : "Indisponível";
+    if (elCarbInt) elCarbInt.textContent = isNum(carbInt) ? `${formatNumber(Number(carbInt), 4)} kg/R$` : "Indisponível";
+
+    const unavailBanner = document.getElementById("esg-unavailable-banner");
+    if (unavailBanner) {
+      const unavailList = Array.isArray(res.unavailable_indicators) ? res.unavailable_indicators : [];
+      const limitations = Array.isArray(res.limitations) ? res.limitations : [];
+      if (unavailList.length > 0 || limitations.length > 0) {
+        const names = unavailList
+          .slice(0, 6)
+          .map((item) => (typeof item === "string" ? item : item.indicator || item.name || ""))
+          .filter(Boolean);
+        const parts = [];
+        if (names.length > 0) {
+          parts.push(`<strong>Indicadores indisponíveis (${unavailList.length}):</strong> ${escapeHtml(names.join(", "))}${unavailList.length > 6 ? "..." : ""}.`);
+        }
+        if (limitations.length > 0) {
+          parts.push(escapeHtml(limitations.slice(0, 2).join(" ")));
+        }
+        unavailBanner.innerHTML = parts.join(" ");
+        unavailBanner.hidden = false;
+      } else {
+        unavailBanner.innerHTML = "";
+        unavailBanner.hidden = true;
+      }
+    }
 
     const stepAst = document.getElementById("step-status-assistant");
-    if (stepAst) stepAst.textContent = `${formatNumber(totalGross, 1)} tCO2e bruto`;
+    if (stepAst) {
+      stepAst.textContent = isNum(totalGross)
+        ? `${formatNumber(Number(totalGross), 1)} tCO2e bruto`
+        : isNum(netRev)
+        ? "Financeiro OK (ESG N/D)"
+        : "Concluído";
+    }
   }
 
   async function sendAssistantMessage(userMessage) {
     if (!userMessage || !userMessage.trim()) return;
     const cleanMsg = userMessage.trim();
     const projectId = await ensureActiveProjectForAction();
+    if (!projectId) return;
     const selectedModel = document.getElementById("assistant-model-select")?.value || "qwen3.5:4b";
 
     appendChatMessage("user", cleanMsg, { model: selectedModel });
@@ -1998,13 +2195,34 @@
     if (e) e.preventDefault();
     try {
       const projectId = await ensureActiveProjectForAction();
+      if (!projectId) return;
       if (!state.activeDatasetId) {
-        await loadSampleDataset("piloto", "Piloto Varejo Sustentável");
+        setInlineFeedback(
+          "predictive-feedback",
+          "Importe um dataset real com histórico temporal suficiente antes de treinar o modelo preditivo.",
+          true
+        );
+        showToast("Importe os dados da empresa antes de executar a previsão.", true);
+        switchView("view-import");
+        return;
       }
 
-      const targetCol = document.getElementById("pred-target-col")?.value || "receita_bruta";
+      const targetSelect = document.getElementById("pred-target-col");
+      const targetCol = targetSelect?.value?.trim() || "";
+      if (!targetCol) {
+        setInlineFeedback(
+          "predictive-feedback",
+          "Nenhuma variável alvo numérica selecionável no dataset ativo. Verifique o mapeamento em Qualidade dos Dados.",
+          true
+        );
+        return;
+      }
+
       const modelType = document.getElementById("pred-model-type")?.value || "ridge";
       const horizon = Number(document.getElementById("pred-horizon")?.value || 6);
+      const candidateExog = ["unidades_vendidas", "custo_variavel", "energia_kwh", "combustivel_litros"].filter(
+        (c) => c !== targetCol
+      );
 
       setInlineFeedback(
         "predictive-feedback",
@@ -2021,7 +2239,7 @@
             target_col: targetCol,
             time_column: "periodo",
             time_col: "periodo",
-            feature_columns: ["unidades_vendidas", "custo_variavel", "energia_kwh", "combustivel_litros"],
+            feature_columns: candidateExog,
             model_type: modelType,
             forecast_horizon_periods: horizon,
             horizon: horizon,
@@ -2033,29 +2251,55 @@
       renderPredictiveResults(res);
       await loadValidations(true);
 
-      const isSuperior = res.baseline_comparison_status === "SUPERIOR_AO_BASELINE";
-      setInlineFeedback(
-        "predictive-feedback",
-        `Modelagem concluída: ${res.baseline_comparison_status}. WAPE Modelo: ${formatNumber(
-          (res.metrics?.model_wape ?? 0) * 100,
-          2
-        )}% vs Baseline: ${formatNumber((res.metrics?.baseline_wape ?? 0) * 100, 2)}%.`,
-        !isSuperior
-      );
-      showToast(`Análise preditiva (${modelType}) concluída.`);
+      const isInsufficient =
+        Boolean(res.insufficient_data) ||
+        res.status === "INSUFFICIENT_DATA" ||
+        res.status === "failed" ||
+        res.data_sufficiency?.sufficient === false;
+      const isSuperior = !isInsufficient && res.baseline_comparison_status === "SUPERIOR_AO_BASELINE";
+      if (isInsufficient) {
+        setInlineFeedback(
+          "predictive-feedback",
+          res.data_sufficiency?.reason || res.message || "Não há histórico suficiente para realizar uma previsão confiável.",
+          true
+        );
+        showToast("Série histórica insuficiente para previsão confiável.", true);
+      } else {
+        setInlineFeedback(
+          "predictive-feedback",
+          `Modelagem concluída: ${res.baseline_comparison_status}. WAPE Modelo: ${
+            res.metrics?.model_wape != null ? `${formatNumber(res.metrics.model_wape * 100, 2)}%` : "N/D"
+          } vs Baseline: ${
+            res.metrics?.baseline_wape != null ? `${formatNumber(res.metrics.baseline_wape * 100, 2)}%` : "N/D"
+          }.`,
+          !isSuperior
+        );
+        showToast(`Análise preditiva (${modelType}) concluída.`);
+      }
     } catch (err) {
-      setInlineFeedback("predictive-feedback", `Falha na modelagem preditiva: ${err.message}`, true);
-      showToast(`Erro preditivo: ${err.message}`, true);
+      const msg = String(err.message || "");
+      const friendly =
+        err.status === 400 || msg.toLowerCase().includes("insuficiente")
+          ? `Não há histórico suficiente para realizar uma previsão confiável. (${msg})`
+          : `Falha na modelagem preditiva: ${msg}`;
+      setInlineFeedback("predictive-feedback", friendly, true);
+      showToast(`Erro preditivo: ${msg}`, true);
     }
   }
 
   function renderPredictiveResults(res) {
     if (!res) return;
+    const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
     const metrics = res.metrics || {};
     const split = res.temporal_split || {};
-    const forecast = res.forecast || [];
-    const status = res.baseline_comparison_status || "SUPERIOR_AO_BASELINE";
-    const isSuperior = status === "SUPERIOR_AO_BASELINE";
+    const forecast = Array.isArray(res.forecast) ? res.forecast : [];
+    const isInsufficient =
+      Boolean(res.insufficient_data) ||
+      res.status === "INSUFFICIENT_DATA" ||
+      res.status === "failed" ||
+      res.data_sufficiency?.sufficient === false;
+    const status = res.baseline_comparison_status || (isInsufficient ? "DADOS_INSUFICIENTES" : "SUPERIOR_AO_BASELINE");
+    const isSuperior = !isInsufficient && status === "SUPERIOR_AO_BASELINE";
 
     const badgeEl = document.getElementById("pred-baseline-badge");
     const valBadgeEl = document.getElementById("pred-validation-badge");
@@ -2063,70 +2307,98 @@
     const stepPred = document.getElementById("step-status-predictive");
 
     if (badgeEl) {
-      badgeEl.textContent = status;
+      badgeEl.textContent = isInsufficient ? "DADOS_INSUFICIENTES" : status;
       badgeEl.className = `badge ${isSuperior ? "badge-approved" : "badge-rejected"}`;
     }
     if (valBadgeEl) {
-      valBadgeEl.textContent = isSuperior ? "APROVADO (Supera Baseline)" : "REJEITADO (WAPE >= Baseline)";
+      valBadgeEl.textContent = isInsufficient
+        ? "BLOQUEADO (Histórico insuficiente)"
+        : isSuperior
+        ? "APROVADO (Supera Baseline)"
+        : "REJEITADO (WAPE >= Baseline)";
       valBadgeEl.className = `badge ${isSuperior ? "badge-mint" : "badge-rejected"}`;
     }
-    if (splitSummary && split.train_start) {
-      splitSummary.textContent = `Treino: ${split.train_start} a ${split.train_end} (${
-        split.train_samples || "--"
-      } obs) | Teste Holdout: ${split.test_start} a ${split.test_end} (${
-        split.test_samples || "--"
-      } obs) · Zero Data Leakage`;
+    if (splitSummary) {
+      if (split.train_start) {
+        splitSummary.textContent = `Treino: ${split.train_start} a ${split.train_end} (${
+          split.train_samples || "--"
+        } obs) | Teste Holdout: ${split.test_start} a ${split.test_end} (${
+          split.test_samples || "--"
+        } obs) · Zero Data Leakage`;
+      } else {
+        splitSummary.textContent =
+          res.data_sufficiency?.reason ||
+          res.message ||
+          "Não há histórico suficiente para divisão temporal treino/teste.";
+      }
     }
     if (stepPred) {
-      stepPred.textContent = isSuperior
-        ? `WAPE ${formatNumber((metrics.model_wape ?? 0) * 100, 1)}%`
-        : "Rejeitado";
+      stepPred.textContent =
+        isSuperior && isNum(metrics.model_wape)
+          ? `WAPE ${formatNumber(Number(metrics.model_wape) * 100, 1)}%`
+          : "Rejeitado";
     }
 
     // Tabela comparativa de métricas
     const metricsTbody = document.getElementById("predictive-metrics-tbody");
     if (metricsTbody) {
-      const modWapePct = (metrics.model_wape ?? 0) * 100;
-      const baseWapePct = (metrics.baseline_wape ?? 0) * 100;
-      const gainPct = metrics.wape_improvement_pct ?? 0;
+      if (!isNum(metrics.model_wape)) {
+        metricsTbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Não há histórico suficiente para realizar uma previsão confiável.</td></tr>`;
+      } else {
+        const modWapePct = Number(metrics.model_wape) * 100;
+        const baseWapePct = isNum(metrics.baseline_wape) ? Number(metrics.baseline_wape) * 100 : null;
+        const gainPct = metrics.wape_improvement_pct ?? 0;
+        const modMapeTxt = isNum(metrics.model_mape) ? `${formatNumber(Number(metrics.model_mape) * 100, 2)}%` : "N/D (zeros na série)";
+        const baseMapeTxt = isNum(metrics.baseline_mape) ? `${formatNumber(Number(metrics.baseline_mape) * 100, 2)}%` : "N/D";
 
-      metricsTbody.innerHTML = `
-        <tr>
-          <td><strong>WAPE (Erro Percentual Absoluto Ponderado)</strong></td>
-          <td><strong>${formatNumber(modWapePct, 2)}%</strong> (${formatNumber(metrics.model_wape, 4)})</td>
-          <td>${formatNumber(baseWapePct, 2)}% (${formatNumber(metrics.baseline_wape, 4)})</td>
-          <td>
-            <span class="badge ${isSuperior ? "badge-approved" : "badge-rejected"}">
-              ${isSuperior ? `Melhoria de +${formatNumber(gainPct, 1)}%` : "Inferior ao Baseline"}
-            </span>
-          </td>
-        </tr>
-        <tr>
-          <td><strong>MAE (Erro Absoluto Médio)</strong></td>
-          <td>${formatNumber(metrics.model_mae, 2)}</td>
-          <td>${formatNumber(metrics.baseline_mae, 2)}</td>
-          <td><span class="badge badge-neutral">Escala da variável</span></td>
-        </tr>
-        <tr>
-          <td><strong>RMSE (Raiz do Erro Quadrático Médio)</strong></td>
-          <td>${formatNumber(metrics.model_rmse, 2)}</td>
-          <td>${formatNumber(metrics.baseline_rmse, 2)}</td>
-          <td><span class="badge badge-neutral">Penaliza desvios extremos</span></td>
-        </tr>
-        <tr>
-          <td><strong>Bias (Viés Médio de Estimação)</strong></td>
-          <td>${formatNumber(metrics.model_bias ?? 0, 2)}</td>
-          <td>0,00 (Referência)</td>
-          <td><span class="badge badge-mint">Razão de viés: ${formatNumber((metrics.bias_ratio ?? 0) * 100, 1)}%</span></td>
-        </tr>
-      `;
+        metricsTbody.innerHTML = `
+          <tr>
+            <td><strong>WAPE (Erro Percentual Absoluto Ponderado)</strong></td>
+            <td><strong>${formatNumber(modWapePct, 2)}%</strong> (${formatNumber(metrics.model_wape, 4)})</td>
+            <td>${baseWapeTxtOrFallback(baseWapePct, metrics.baseline_wape)}</td>
+            <td>
+              <span class="badge ${isSuperior ? "badge-approved" : "badge-rejected"}">
+                ${isSuperior ? `Melhoria de +${formatNumber(gainPct, 1)}%` : "Inferior ao Baseline"}
+              </span>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>MAPE (Excluindo Zeros)</strong></td>
+            <td>${modMapeTxt}</td>
+            <td>${baseMapeTxt}</td>
+            <td><span class="badge badge-neutral">${metrics.mape_excluded_zeros ? `${metrics.mape_excluded_zeros} zero(s) excluído(s)` : "Série positiva"}</span></td>
+          </tr>
+          <tr>
+            <td><strong>MAE (Erro Absoluto Médio)</strong></td>
+            <td>${isNum(metrics.model_mae) ? formatNumber(metrics.model_mae, 2) : "N/D"}</td>
+            <td>${isNum(metrics.baseline_mae) ? formatNumber(metrics.baseline_mae, 2) : "N/D"}</td>
+            <td><span class="badge badge-neutral">Escala da variável</span></td>
+          </tr>
+          <tr>
+            <td><strong>RMSE (Raiz do Erro Quadrático Médio)</strong></td>
+            <td>${isNum(metrics.model_rmse) ? formatNumber(metrics.model_rmse, 2) : "N/D"}</td>
+            <td>${isNum(metrics.baseline_rmse) ? formatNumber(metrics.baseline_rmse, 2) : "N/D"}</td>
+            <td><span class="badge badge-neutral">Penaliza desvios extremos</span></td>
+          </tr>
+          <tr>
+            <td><strong>Bias (Viés Médio de Estimação)</strong></td>
+            <td>${isNum(metrics.model_bias) ? formatNumber(metrics.model_bias, 2) : "N/D"}</td>
+            <td>0,00 (Referência)</td>
+            <td><span class="badge badge-mint">Razão de viés: ${isNum(metrics.bias_ratio) ? formatNumber(Number(metrics.bias_ratio) * 100, 1) : "0,0"}%</span></td>
+          </tr>
+        `;
+      }
+    }
+
+    function baseWapeTxtOrFallback(pct, raw) {
+      return isNum(pct) ? `${formatNumber(pct, 2)}% (${formatNumber(raw, 4)})` : "N/D";
     }
 
     // Tabela de projeções futuras
     const forecastTbody = document.getElementById("predictive-forecast-tbody");
     if (forecastTbody) {
       if (forecast.length === 0) {
-        forecastTbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Série insuficiente para projeção futura.</td></tr>`;
+        forecastTbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Não há histórico suficiente para projeção futura confiável.</td></tr>`;
       } else {
         forecastTbody.innerHTML = forecast
           .map(
@@ -2151,24 +2423,30 @@
     if (!container) return;
 
     const pred = state.predictiveAnalysis;
-    const targetCol = pred?.target_column || document.getElementById("pred-target-col")?.value || "receita_bruta";
+    const targetCol = pred?.target_column || document.getElementById("pred-target-col")?.value || "";
 
-    // Extrai série histórica do sampleData ou monthly_series da análise financeira
+    // Extrai série histórica apenas do target real selecionado
     let histPoints = [];
-    if (state.financialEsgAnalysis && Array.isArray(state.financialEsgAnalysis.monthly_series)) {
+    if (targetCol && state.financialEsgAnalysis && Array.isArray(state.financialEsgAnalysis.monthly_series)) {
       histPoints = state.financialEsgAnalysis.monthly_series
-        .map((m) => ({
-          period: m.periodo,
-          value: Number(m[targetCol] ?? m.receita_bruta ?? 0),
-        }))
-        .filter((p) => Number.isFinite(p.value) && p.value > 0);
-    } else if (state.sampleData && Array.isArray(state.sampleData.rows)) {
+        .map((m) => {
+          const raw = m[targetCol];
+          return {
+            period: m.periodo,
+            value: raw !== null && raw !== undefined ? Number(raw) : NaN,
+          };
+        })
+        .filter((p) => Number.isFinite(p.value));
+    } else if (targetCol && state.sampleData && Array.isArray(state.sampleData.rows)) {
       histPoints = state.sampleData.rows
-        .map((r) => ({
-          period: r.periodo || "",
-          value: Number(r[targetCol] ?? r.receita_bruta ?? 0),
-        }))
-        .filter((p) => Number.isFinite(p.value) && p.value > 0);
+        .map((r) => {
+          const raw = r[targetCol];
+          return {
+            period: r.periodo || "",
+            value: raw !== null && raw !== undefined ? Number(raw) : NaN,
+          };
+        })
+        .filter((p) => Number.isFinite(p.value));
     }
 
     const theme = getActiveChartTheme();
@@ -2401,6 +2679,8 @@
       ["sim-demand-slider", "sim-demand-input"],
       ["sim-logistics-slider", "sim-logistics-input"],
       ["sim-reverse-slider", "sim-reverse-input"],
+      ["sim-water-slider", "sim-water-input"],
+      ["sim-waste-slider", "sim-waste-input"],
     ];
 
     pairs.forEach(([sliderId, inputId]) => {
@@ -2417,28 +2697,160 @@
     });
   }
 
+  function syncSimulationBaselineUI() {
+    const bannerText = document.getElementById("sim-baseline-text");
+    const finRes = state.financialEsgAnalysis;
+    const fin = finRes?.financial_kpis || (finRes?.result && finRes.result.financial_kpis) || {};
+    const esg = finRes?.esg_kpis || (finRes?.result && finRes.result.esg_kpis) || {};
+    const op = finRes?.operational_kpis || (finRes?.result && finRes.result.operational_kpis) || {};
+    const snap = state.simulationResult?.baseline_snapshot || {};
+    const availFromSnap = snap.available_parameters || {};
+
+    const hasBase = Boolean(finRes && (finRes.analysis_id || finRes.id));
+    if (bannerText) {
+      if (!hasBase) {
+        bannerText.textContent =
+          "Execute primeiro uma análise Financeira & ESG com dados reais para habilitar a linha de base da simulação.";
+      } else {
+        const dsLabel =
+          snap.dataset_filename ||
+          finRes.traceability?.dataset_filename ||
+          state.datasets.find((d) => (d.id || d.dataset_id) === (finRes.dataset_id || state.activeDatasetId))?.filename ||
+          state.activeDatasetId ||
+          "Dataset ativo";
+        const rawPeriod = snap.period_range || finRes.traceability?.period_analyzed;
+        const periodTxt =
+          rawPeriod && typeof rawPeriod === "object"
+            ? `${rawPeriod.start || "--"} a ${rawPeriod.end || "--"}`
+            : rawPeriod || "Todo o histórico";
+        bannerText.textContent = `Linha de base real: ${dsLabel} (${periodTxt}) · Análise ${finRes.analysis_id || finRes.id}. Cenários são hipotéticos e não alteram o dataset.`;
+      }
+    }
+
+    const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
+    const paramAvailability = {
+      cost: availFromSnap.cost_reduction_pct ?? isNum(fin.custo_total ?? fin.total_cost),
+      energy: availFromSnap.electricity_reduction_pct ?? (isNum(esg.energia_total_kwh) || isNum(esg.scope2_co2e_tons)),
+      demand: availFromSnap.demand_change_pct ?? isNum(fin.receita_liquida_total ?? fin.total_revenue),
+      logistics: availFromSnap.logistics_optimization_pct ?? (isNum(esg.scope1_co2e_tons) || isNum(esg.scope3_co2e_tons)),
+      reverse: availFromSnap.reverse_logistics_adoption_pct ?? (isNum(op.taxa_logistica_reversa_pct) || isNum(esg.taxa_reciclagem_pct)),
+      water: availFromSnap.water_reduction_pct ?? isNum(op.agua_total_m3 ?? esg.agua_total_m3),
+      waste: availFromSnap.waste_reduction_pct ?? isNum(esg.residuos_gerados_kg),
+    };
+
+    Object.keys(paramAvailability).forEach((key) => {
+      const slider = document.getElementById(`sim-${key}-slider`);
+      const input = document.getElementById(`sim-${key}-input`);
+      const enabled = !hasBase || Boolean(paramAvailability[key]);
+      if (slider) {
+        slider.disabled = !enabled;
+        slider.closest(".slider-control-group")?.classList.toggle("is-disabled", !enabled);
+      }
+      if (input) {
+        input.disabled = !enabled;
+      }
+    });
+  }
+
+  async function loadSimulationsHistory(silent = true) {
+    if (!state.activeProjectId) {
+      state.simulations = [];
+      renderSimulationsHistory([]);
+      return [];
+    }
+    const projectId = state.activeProjectId;
+    try {
+      const res = await apiRequest(`/api/projects/${encodeURIComponent(projectId)}/simulations`);
+      if (projectId !== state.activeProjectId) return [];
+      const list = Array.isArray(res?.simulations) ? res.simulations : [];
+      state.simulations = list;
+      renderSimulationsHistory(list);
+      return list;
+    } catch (err) {
+      if (!silent) {
+        showToast(`Aviso ao carregar histórico de cenários: ${err.message}`, true);
+      }
+      return [];
+    }
+  }
+
+  function renderSimulationsHistory(list = state.simulations) {
+    const tbody = document.getElementById("sim-history-tbody");
+    if (!tbody) return;
+    const items = Array.isArray(list) ? list : [];
+    if (items.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">Nenhum cenário simulado registrado neste projeto.</td></tr>`;
+      return;
+    }
+
+    const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
+    tbody.innerHTML = items
+      .map((item) => {
+        const sim = item.simulated_scenario || {};
+        const deltas = item.deltas || {};
+        const snap = item.baseline_snapshot || {};
+        const simRev = sim.projected_revenue_brl;
+        const simProfit = sim.projected_profit_brl;
+        const avoided = sim.projected_emissions_avoided_co2e_tons ?? deltas.emissions_avoided_co2e_tons;
+        return `
+          <tr>
+            <td><strong>${escapeHtml(item.simulation_id || "--")}</strong><br><small class="field-help">${escapeHtml(formatDateShort(item.created_at))} · <span class="badge badge-warning">Hipotético</span></small></td>
+            <td><small>${escapeHtml(snap.dataset_filename || item.base_analysis_id || "--")}</small></td>
+            <td>${isNum(simRev) ? formatCurrency(Number(simRev)) : "Indisponível"}</td>
+            <td>${isNum(simProfit) ? formatCurrency(Number(simProfit)) : "Indisponível"}</td>
+            <td>${isNum(avoided) ? `${formatNumber(Number(avoided), 3)} tCO2e` : "Indisponível"}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
   async function executeSimulation(e) {
     if (e) e.preventDefault();
     try {
       const projectId = await ensureActiveProjectForAction();
+      if (!projectId) return;
+      if (!state.activeDatasetId) {
+        setInlineFeedback(
+          "simulator-feedback",
+          "Importe um dataset real e execute a análise Financeira & ESG antes de simular cenários.",
+          true
+        );
+        showToast("Importe os dados da empresa antes de simular cenários.", true);
+        switchView("view-import");
+        return;
+      }
+
       if (!state.financialEsgAnalysis) {
         await executeFinancialEsgAnalysis();
+      }
+      if (!state.financialEsgAnalysis) {
+        setInlineFeedback(
+          "simulator-feedback",
+          "Não foi possível estabelecer a linha de base real da análise Financeira & ESG.",
+          true
+        );
+        return;
       }
 
       const baseAnalysisId =
         state.financialEsgAnalysis?.analysis_id || state.financialEsgAnalysis?.id || "";
 
-      const readNum = (id, fallback) => {
-        const raw = document.getElementById(id)?.value;
+      const readNum = (id, fallback = 0) => {
+        const el = document.getElementById(id);
+        if (!el || el.disabled) return 0;
+        const raw = el.value;
         return raw !== undefined && raw !== "" ? Number(raw) : fallback;
       };
-      const costVal = readNum("sim-cost-input", -10);
-      const energyVal = readNum("sim-energy-input", -15);
-      const demandVal = readNum("sim-demand-input", 8);
-      const logisticsVal = readNum("sim-logistics-input", -12);
-      const reverseVal = readNum("sim-reverse-input", 20);
+      const costVal = readNum("sim-cost-input", 0);
+      const energyVal = readNum("sim-energy-input", 0);
+      const demandVal = readNum("sim-demand-input", 0);
+      const logisticsVal = readNum("sim-logistics-input", 0);
+      const reverseVal = readNum("sim-reverse-input", 0);
+      const waterVal = readNum("sim-water-input", 0);
+      const wasteVal = readNum("sim-waste-input", 0);
 
-      setInlineFeedback("simulator-feedback", "Calculando sensibilidade paramétrica nos 4 blocos...");
+      setInlineFeedback("simulator-feedback", "Calculando sensibilidade paramétrica sobre a linha de base real...");
 
       // UI usa sinal negativo (-10%) para reduções; backend espera reduction_pct positivo (10%)
       const variationsPayload = {
@@ -2452,6 +2864,8 @@
         logistics_optimization_pct: -logisticsVal,
         reverse_logistics_adoption_pct: reverseVal,
         reverse_logistics_rate_pct: reverseVal,
+        water_reduction_pct: -waterVal,
+        waste_reduction_pct: -wasteVal,
       };
 
       const res = await apiRequest(
@@ -2469,9 +2883,10 @@
 
       state.simulationResult = res;
       renderSimulationResults(res);
-      await loadValidations(true);
+      syncSimulationBaselineUI();
+      await Promise.all([loadValidations(true), loadSimulationsHistory(true)]);
 
-      setInlineFeedback("simulator-feedback", "Simulação What-If concluída com 4 blocos segregados.");
+      setInlineFeedback("simulator-feedback", "Simulação What-If concluída com 4 blocos segregados (cenário hipotético).");
       showToast("Cenário What-If calculado e registrado!");
     } catch (err) {
       setInlineFeedback("simulator-feedback", `Erro na simulação: ${err.message}`, true);
@@ -2481,6 +2896,7 @@
 
   function renderSimulationResults(res) {
     if (!res) return;
+    const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
     const hist = res.historical_values || {};
     const fc = res.forecast_values || {};
     const sim = res.simulated_scenario || {};
@@ -2494,67 +2910,67 @@
     const assumptionsUl = document.getElementById("sim-assumptions-list");
     const stepSim = document.getElementById("step-status-simulator");
 
-    const histRev = Number(hist.receita_liquida_total ?? hist.revenue ?? 0);
-    const histCost = Number(hist.custo_total ?? hist.cost ?? 0);
-    const histProfit = Number(hist.lucro_operacional_total ?? histRev - histCost);
-    const histEmiss = Number(hist.total_gross_emissions_co2e_tons ?? 0);
-    const histRec = Number(hist.taxa_reciclagem_pct ?? 0);
+    const histRev = hist.receita_liquida_total ?? hist.revenue;
+    const histCost = hist.custo_total ?? hist.cost;
+    const histProfit = hist.lucro_operacional_total;
+    const histEmiss = hist.total_gross_emissions_co2e_tons;
+    const histRec = hist.taxa_reciclagem_pct;
+    const histWater = hist.agua_total_m3;
 
     if (histBox) {
       histBox.innerHTML = `
-        <div class="metric-row"><span>Receita Líquida Realizada:</span><strong>${formatCurrency(histRev)}</strong></div>
-        <div class="metric-row"><span>Custos Operacionais:</span><strong>${formatCurrency(histCost)}</strong></div>
-        <div class="metric-row"><span>Lucro Operacional:</span><strong>${formatCurrency(histProfit)}</strong></div>
-        <div class="metric-row"><span>Emissões Brutas GEE:</span><strong>${formatNumber(histEmiss, 3)} tCO2e</strong></div>
-        <div class="metric-row"><span>Taxa de Reciclagem:</span><strong>${formatNumber(histRec, 1)}%</strong></div>
+        <div class="metric-row"><span>Receita Líquida Realizada:</span><strong>${isNum(histRev) ? formatCurrency(Number(histRev)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Custos Operacionais:</span><strong>${isNum(histCost) ? formatCurrency(Number(histCost)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Lucro Operacional:</span><strong>${isNum(histProfit) ? formatCurrency(Number(histProfit)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Emissões Brutas GEE:</span><strong>${isNum(histEmiss) ? `${formatNumber(Number(histEmiss), 3)} tCO2e` : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Taxa de Reciclagem:</span><strong>${isNum(histRec) ? `${formatNumber(Number(histRec), 1)}%` : "Indisponível"}</strong></div>
+        ${isNum(histWater) ? `<div class="metric-row"><span>Consumo de Água:</span><strong>${formatNumber(Number(histWater), 1)} m³</strong></div>` : ""}
       `;
     }
 
-    const fcRev = Number(fc.baseline_revenue_brl ?? histRev);
-    const fcCost = Number(fc.baseline_cost_brl ?? histCost);
-    const fcProfit = Number(fc.baseline_profit_brl ?? histProfit);
-    const fcEmiss = Number(fc.baseline_emissions_co2e_tons ?? histEmiss);
+    const fcRev = fc.baseline_revenue_brl ?? histRev;
+    const fcCost = fc.baseline_cost_brl ?? histCost;
+    const fcProfit = fc.baseline_profit_brl ?? histProfit;
+    const fcEmiss = fc.baseline_emissions_co2e_tons ?? histEmiss;
 
     if (fcBox) {
       fcBox.innerHTML = `
-        <div class="metric-row"><span>Receita Inercial Prevista:</span><strong>${formatCurrency(fcRev)}</strong></div>
-        <div class="metric-row"><span>Custos Inerciais Previstos:</span><strong>${formatCurrency(fcCost)}</strong></div>
-        <div class="metric-row"><span>Lucro Inercial Previsto:</span><strong>${formatCurrency(fcProfit)}</strong></div>
-        <div class="metric-row"><span>Emissões Inerciais:</span><strong>${formatNumber(fcEmiss, 3)} tCO2e</strong></div>
+        <div class="metric-row"><span>Receita Inercial Prevista:</span><strong>${isNum(fcRev) ? formatCurrency(Number(fcRev)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Custos Inerciais Previstos:</span><strong>${isNum(fcCost) ? formatCurrency(Number(fcCost)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Lucro Inercial Previsto:</span><strong>${isNum(fcProfit) ? formatCurrency(Number(fcProfit)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Emissões Inerciais:</span><strong>${isNum(fcEmiss) ? `${formatNumber(Number(fcEmiss), 3)} tCO2e` : "Indisponível"}</strong></div>
         <div class="metric-row"><span>Base de Referência:</span><strong>Sem intervenção</strong></div>
       `;
     }
 
-    const simRev = Number(sim.projected_revenue_brl ?? histRev);
-    const simCost = Number(sim.projected_cost_brl ?? histCost);
-    const simProfit = Number(sim.projected_profit_brl ?? simRev - simCost);
-    const simEmiss = Number(
-      sim.projected_total_gross_emissions_co2e_tons ?? res.new_projected_total_emissions_co2e_tons ?? histEmiss
-    );
-    const simRec = Number(sim.projected_recycling_rate_pct ?? histRec);
+    const simRev = sim.projected_revenue_brl;
+    const simCost = sim.projected_cost_brl;
+    const simProfit = sim.projected_profit_brl;
+    const simEmiss = sim.projected_total_gross_emissions_co2e_tons ?? res.new_projected_total_emissions_co2e_tons;
+    const simRec = sim.projected_recycling_rate_pct;
+    const simWater = sim.projected_water_m3;
 
     if (simBox) {
       simBox.innerHTML = `
-        <div class="metric-row"><span>Receita Simulada (What-If):</span><strong>${formatCurrency(simRev)}</strong></div>
-        <div class="metric-row"><span>Custos Simulados:</span><strong>${formatCurrency(simCost)}</strong></div>
-        <div class="metric-row"><span>Lucro Operacional Simulado:</span><strong>${formatCurrency(simProfit)}</strong></div>
-        <div class="metric-row"><span>Emissões Brutas Simuladas:</span><strong>${formatNumber(simEmiss, 3)} tCO2e</strong></div>
-        <div class="metric-row"><span>Taxa de Reciclagem Simulada:</span><strong>${formatNumber(simRec, 1)}%</strong></div>
+        <div class="metric-row"><span>Receita Simulada (What-If):</span><strong>${isNum(simRev) ? formatCurrency(Number(simRev)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Custos Simulados:</span><strong>${isNum(simCost) ? formatCurrency(Number(simCost)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Lucro Operacional Simulado:</span><strong>${isNum(simProfit) ? formatCurrency(Number(simProfit)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Emissões Brutas Simuladas:</span><strong>${isNum(simEmiss) ? `${formatNumber(Number(simEmiss), 3)} tCO2e` : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Taxa de Reciclagem Simulada:</span><strong>${isNum(simRec) ? `${formatNumber(Number(simRec), 1)}%` : "Indisponível"}</strong></div>
+        ${isNum(simWater) ? `<div class="metric-row"><span>Consumo de Água Simulado:</span><strong>${formatNumber(Number(simWater), 1)} m³</strong></div>` : ""}
       `;
     }
 
-    const costSavings = Number(sim.projected_cost_savings_brl ?? res.projected_cost_savings ?? histCost - simCost);
-    const profitDelta = simProfit - histProfit;
-    const emissAvoided = Number(
-      sim.projected_emissions_avoided_co2e_tons ?? res.projected_emissions_avoided_co2e_tons ?? Math.max(0, histEmiss - simEmiss)
-    );
+    const costSavings = sim.projected_cost_savings_brl ?? res.projected_cost_savings;
+    const profitDelta = res.deltas?.profit_delta_brl ?? (isNum(simProfit) && isNum(histProfit) ? Number(simProfit) - Number(histProfit) : null);
+    const emissAvoided = sim.projected_emissions_avoided_co2e_tons ?? res.projected_emissions_avoided_co2e_tons;
     const obsStatus = obs.status || "not_observed_yet";
 
     if (impBox) {
       impBox.innerHTML = `
-        <div class="metric-row"><span>Economia / Redução de Custo:</span><strong>${formatCurrency(costSavings)}</strong></div>
-        <div class="metric-row"><span>Delta no Lucro Operacional:</span><strong>${formatCurrency(profitDelta)}</strong></div>
-        <div class="metric-row"><span>Emissões GEE Evitadas:</span><strong>${formatNumber(emissAvoided, 3)} tCO2e</strong></div>
+        <div class="metric-row"><span>Economia / Redução de Custo:</span><strong>${isNum(costSavings) ? formatCurrency(Number(costSavings)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Delta no Lucro Operacional:</span><strong>${isNum(profitDelta) ? formatCurrency(Number(profitDelta)) : "Indisponível"}</strong></div>
+        <div class="metric-row"><span>Emissões GEE Evitadas:</span><strong>${isNum(emissAvoided) ? `${formatNumber(Number(emissAvoided), 3)} tCO2e` : "Indisponível"}</strong></div>
         <div class="metric-row"><span>Status Empírico Pós-Ação:</span><strong>${escapeHtml(obsStatus)}</strong></div>
         <div class="metric-row"><span>Rastreabilidade:</span><strong>Condicional às premissas</strong></div>
       `;
@@ -2569,7 +2985,9 @@
     }
 
     if (stepSim) {
-      stepSim.textContent = `-${formatNumber(emissAvoided, 1)} tCO2e`;
+      stepSim.textContent = isNum(emissAvoided)
+        ? `-${formatNumber(Number(emissAvoided), 1)} tCO2e`
+        : "Simulação OK";
     }
   }
 
@@ -2801,21 +3219,32 @@
     if (e) e.preventDefault();
     try {
       const projectId = await ensureActiveProjectForAction();
-      const title =
-        document.getElementById("powerbi-report-title")?.value.trim() ||
-        "EcoBI - Relatório Executivo ESG & Finanças 2026";
+      if (!projectId) return;
+
+      const title = document.getElementById("powerbi-report-title")?.value.trim() || "";
+      if (!title) {
+        setInlineFeedback(
+          "powerbi-feedback",
+          "Informe um título corporativo para o relatório Power BI antes de gerar o pacote.",
+          true
+        );
+        document.getElementById("powerbi-report-title")?.focus();
+        return;
+      }
 
       const checkedBoxes = Array.from(
         document.querySelectorAll(".pbi-analysis-checkbox:checked")
       );
-      let analysisIds = checkedBoxes.map((cb) => cb.value);
+      const analysisIds = checkedBoxes.map((cb) => cb.value).filter(Boolean);
 
       if (analysisIds.length === 0) {
-        // Se não havia análise ainda, executa a financeira/ESG automaticamente para viabilizar o fluxo
-        const finRes = await executeFinancialEsgAnalysis();
-        if (finRes && (finRes.analysis_id || finRes.id)) {
-          analysisIds = [finRes.analysis_id || finRes.id];
-        }
+        setInlineFeedback(
+          "powerbi-feedback",
+          "Ainda não existem análises disponíveis ou selecionadas para exportação.",
+          true
+        );
+        showToast("Execute e selecione ao menos uma análise validada antes de exportar para Power BI.", true);
+        return;
       }
 
       setInlineFeedback("powerbi-feedback", "Compilando projeto PBIP/PBIR, medidas DAX e pacote .zip...");
@@ -2856,9 +3285,23 @@
       )}/download`;
     const recon = safeJsonParse(res.reconciliation || res.reconciliation_json, {});
 
-    const daxHtml = OFFICIAL_DAX_MEASURES.slice(0, 6)
+    const measuresIncluded = Array.isArray(res.measures_included) ? res.measures_included : null;
+    const daxList = measuresIncluded
+      ? OFFICIAL_DAX_MEASURES.filter((m) => measuresIncluded.includes(m.name))
+      : OFFICIAL_DAX_MEASURES.slice(0, 6);
+    const daxHtml = (daxList.length > 0 ? daxList : OFFICIAL_DAX_MEASURES.slice(0, 4))
       .map((m) => `${m.name} = ${m.expression}`)
       .join("\n");
+
+    const sourceDatasets = Array.isArray(res.metadata?.source_datasets)
+      ? res.metadata.source_datasets
+          .map((d) => {
+            const h = String(d.file_hash || d.sha256 || "").slice(0, 10);
+            return `${d.filename || d.dataset_id}${h ? ` (${h})` : ""}`;
+          })
+          .join(", ")
+      : "";
+    const genAt = res.metadata?.generated_at ? formatDateShort(res.metadata.generated_at) : "";
 
     box.innerHTML = `
       <div class="sim-metrics-list">
@@ -2872,15 +3315,20 @@
         </div>
         <div class="metric-row">
           <span>Status Estrutural &amp; Tema:</span>
-          <span class="badge badge-approved">PBIP v1.0 · Tema Sustainable Tech Aplicado</span>
+          <span class="badge badge-approved">PBIP v1.0 · Tema EcoBI Aplicado</span>
         </div>
+        ${
+          sourceDatasets
+            ? `<div class="metric-row"><span>Proveniência dos Dados (<code>metadata.json</code>):</span><strong>${escapeHtml(sourceDatasets)}${genAt ? ` · ${escapeHtml(genAt)}` : ""}</strong></div>`
+            : ""
+        }
         <div class="metric-row">
           <span>Reconciliação Numérica (Python vs Power BI):</span>
           <strong>${escapeHtml(JSON.stringify(recon))}</strong>
         </div>
       </div>
 
-      <h3 class="block-heading" style="margin-top: 14px;">Medidas DAX Geradas no Modelo Tabular (<code>model.bim</code>)</h3>
+      <h3 class="block-heading" style="margin-top: 14px;">Medidas DAX Incluídas no Modelo Tabular (<code>model.bim</code>)</h3>
       <pre class="dax-code-block">${escapeHtml(daxHtml)}</pre>
 
       <div class="panel-footer-actions">
@@ -3015,19 +3463,74 @@
   // ==========================================================================
   // 16. ATUALIZAÇÃO CONSOLIDADA DOS KPIS DO DASHBOARD INICIAL
   // ==========================================================================
+  function updateDashboardOperationalStatus() {
+    const banner = document.getElementById("dash-operational-status");
+    const badge = document.getElementById("dash-operational-badge");
+    const msgEl = document.getElementById("dash-operational-message");
+    if (!badge || !msgEl) return;
+
+    let label = "Sem dados";
+    let badgeClass = "badge-neutral";
+    let bannerClass = "alert-banner alert-info";
+    let message = "Seus indicadores aparecerão aqui após a importação e análise dos dados.";
+
+    const finRes = state.financialEsgAnalysis;
+    const finDatasetId = finRes?.dataset_id || finRes?.traceability?.dataset_id || "";
+    const unavailCount = Array.isArray(finRes?.unavailable_indicators)
+      ? finRes.unavailable_indicators.length
+      : 0;
+
+    if (!state.activeProjectId) {
+      label = "Sem dados";
+      message =
+        state.projects.length === 0
+          ? "Nenhum projeto cadastrado. Comece criando seu primeiro projeto corporativo."
+          : "Selecione um projeto corporativo e importe os dados da sua empresa para iniciar.";
+    } else if (state.datasets.length === 0) {
+      label = "Sem dados";
+      message = "Importe os dados da sua empresa para iniciar suas análises.";
+    } else if (!finRes) {
+      label = "Aguardando análise";
+      badgeClass = "badge-warning";
+      bannerClass = "alert-banner alert-warning";
+      message = "Dados importados. Execute a análise Financeira & ESG para calcular os indicadores.";
+    } else if (finDatasetId && state.activeDatasetId && finDatasetId !== state.activeDatasetId) {
+      label = "Resultado desatualizado";
+      badgeClass = "badge-warning";
+      bannerClass = "alert-banner alert-warning";
+      message = "O dataset ativo foi alterado após a última análise. Reexecute a análise para atualizar os indicadores.";
+    } else if (unavailCount > 0) {
+      label = "Dados incompletos";
+      badgeClass = "badge-warning";
+      bannerClass = "alert-banner alert-warning";
+      message = "Análise concluída com indicadores parcialmente indisponíveis por ausência de colunas no dataset.";
+    } else {
+      label = "Concluído";
+      badgeClass = "badge-approved";
+      bannerClass = "alert-banner alert-info";
+      message = "Indicadores calculados a partir de dados reais e auditáveis do projeto ativo.";
+    }
+
+    badge.textContent = label;
+    badge.className = `badge ${badgeClass}`;
+    msgEl.textContent = message;
+    if (banner) banner.className = bannerClass;
+  }
+
   function updateDashboardKPIs() {
     const fin = state.financialEsgAnalysis?.financial_kpis || {};
     const esg = state.financialEsgAnalysis?.esg_kpis || {};
     const qual = state.qualityReport || {};
     const qualSummary = safeJsonParse(qual.summary_json || qual.summary, {}) || {};
 
-    const grossRevenue = Number(fin.receita_bruta_total ?? fin.total_revenue ?? NaN);
-    const netRevenue = Number(fin.receita_liquida_total ?? NaN);
-    const marginPct = Number(fin.margem_liquida_pct ?? fin.gross_margin_percentage ?? NaN);
-    const totalCost = Number(fin.custo_total ?? fin.total_cost ?? NaN);
-    const grossEmissions = Number(esg.total_gross_emissions_co2e_tons ?? esg.total_emissions_co2e_tons ?? NaN);
-    const credits = Number(esg.carbon_credits_acquired_tco2e ?? NaN);
-    const qualityScore = Number(qual.overall_quality_score ?? qualSummary.overall_quality_score ?? qual.completeness_pct ?? NaN);
+    const toOptNum = (v) => (v !== null && v !== undefined && v !== "" ? Number(v) : NaN);
+    const grossRevenue = toOptNum(fin.receita_bruta_total ?? fin.total_revenue);
+    const netRevenue = toOptNum(fin.receita_liquida_total);
+    const marginPct = toOptNum(fin.margem_liquida_pct ?? fin.gross_margin_percentage);
+    const totalCost = toOptNum(fin.custo_total ?? fin.total_cost);
+    const grossEmissions = toOptNum(esg.total_gross_emissions_co2e_tons ?? esg.total_emissions_co2e_tons);
+    const credits = toOptNum(esg.carbon_credits_acquired_tco2e);
+    const qualityScore = toOptNum(qual.overall_quality_score ?? qualSummary.overall_quality_score ?? qual.completeness_pct);
 
     const revenueElement = document.getElementById("dash-kpi-revenue");
     const netRevenueElement = document.getElementById("dash-kpi-net-revenue");
@@ -3041,11 +3544,21 @@
 
     if (revenueElement) revenueElement.textContent = Number.isFinite(grossRevenue) ? formatCurrency(grossRevenue) : "R$ —";
     if (netRevenueElement) netRevenueElement.textContent = Number.isFinite(netRevenue) ? formatCurrency(netRevenue) : "R$ —";
-    if (revenueSubElement) revenueSubElement.textContent = Number.isFinite(netRevenue) ? `Margem líquida: ${Number.isFinite(marginPct) ? `${formatNumber(marginPct, 1)}%` : "—%"}` : "Disponível após análise financeira";
+    if (revenueSubElement) {
+      revenueSubElement.textContent = Number.isFinite(netRevenue)
+        ? `Margem líquida: ${Number.isFinite(marginPct) ? `${formatNumber(marginPct, 1)}%` : "Indisponível"}`
+        : "Seus indicadores aparecerão aqui após a importação e análise dos dados.";
+    }
     if (marginElement) marginElement.textContent = Number.isFinite(marginPct) ? `${formatNumber(marginPct, 1)}%` : "—%";
     if (costSubElement) costSubElement.textContent = Number.isFinite(totalCost) ? `Custos totais: ${formatCurrency(totalCost)}` : "Custos indisponíveis";
     if (emissionsElement) emissionsElement.textContent = Number.isFinite(grossEmissions) ? `${formatNumber(grossEmissions, 2)} tCO2e` : "— tCO2e";
-    if (creditsSubElement) creditsSubElement.textContent = Number.isFinite(credits) ? `Créditos separados (não abatidos): ${formatNumber(credits, 2)} tCO2e` : "Créditos separados (não abatidos): — tCO2e";
+    if (creditsSubElement) {
+      creditsSubElement.textContent = Number.isFinite(credits)
+        ? `Créditos separados (não abatidos): ${formatNumber(credits, 2)} tCO2e`
+        : state.financialEsgAnalysis
+        ? "Créditos separados: Indisponível"
+        : "Créditos separados (não abatidos): — tCO2e";
+    }
     if (qualityElement) qualityElement.textContent = Number.isFinite(qualityScore) ? `${formatNumber(qualityScore, 1)}%` : "—%";
     if (validationSubElement) {
       const approvedCount = state.validations.filter((validation) => validation.status !== "REJEITADO").length;
@@ -3053,6 +3566,7 @@
       validationSubElement.textContent = `Aprovadas: ${approvedCount} | Rejeitadas: ${rejectedCount}`;
     }
 
+    updateDashboardOperationalStatus();
     updateDashboardQuality(qual, qualSummary, qualityScore);
     updateDashboardCharts(fin, esg, state.financialEsgAnalysis?.monthly_series);
     updateDashboardOperations(qual, qualSummary);
@@ -3233,8 +3747,14 @@
 
     const credits = esg.carbon_credits_acquired_tco2e;
     const creditsElement = document.getElementById("dash-carbon-credits");
-    if (creditsElement && credits !== null && credits !== undefined && Number.isFinite(Number(credits))) {
-      creditsElement.textContent = `Créditos de carbono adquiridos (em bloco independente): ${formatNumber(Number(credits), 2)} tCO2e`;
+    if (creditsElement) {
+      if (credits !== null && credits !== undefined && credits !== "" && Number.isFinite(Number(credits))) {
+        creditsElement.textContent = `Créditos de carbono adquiridos (em bloco independente): ${formatNumber(Number(credits), 2)} tCO2e`;
+      } else {
+        creditsElement.textContent = state.financialEsgAnalysis
+          ? "Créditos de carbono adquiridos (bloco independente): Indisponível"
+          : "Créditos de carbono adquiridos (em bloco independente): — tCO2e";
+      }
     }
   }
   function updateWorkflowStates() {
@@ -3594,21 +4114,9 @@
         setInlineFeedback("session-form-feedback", "Sessão segura iniciada com sucesso!");
         showToast(`Sessão iniciada para ${name} (${role}).`);
         closeSessionModal();
-        await loadProjects();
+        await Promise.all([loadMemoryStatus(), loadModelSettings(), loadEmissionFactors(), loadProjects()]);
       } catch (err) {
         setInlineFeedback("session-form-feedback", `Erro ao iniciar sessão: ${err.message}`, true);
-      }
-    });
-
-    document.getElementById("btn-quick-demo-session")?.addEventListener("click", async () => {
-      try {
-        await createSessionRequest("Ana Beatriz Mendes", "ana.mendes@ecobi.local", "analyst", true);
-        setInlineFeedback("session-form-feedback", "Sessão Rápida Demo Local ativada!");
-        showToast("Sessão Rápida Demo Local autenticada.");
-        closeSessionModal();
-        await loadProjects();
-      } catch (err) {
-        setInlineFeedback("session-form-feedback", `Erro na sessão demo: ${err.message}`, true);
       }
     });
 
@@ -3616,15 +4124,6 @@
     document.getElementById("btn-refresh-dashboard")?.addEventListener("click", () => {
       refreshDashboardTelemetry();
       showToast("Telemetria de memória e status do sistema atualizados.");
-    });
-
-    document.getElementById("btn-run-guided-demo")?.addEventListener("click", async () => {
-      showToast("Iniciando fluxo guiado do Caso Piloto Varejo Sustentável...");
-      await ensureLocalSession(true);
-      await ensureActiveProjectForAction();
-      await loadSampleDataset("piloto", "Piloto Varejo Sustentável");
-      await executeFinancialEsgAnalysis();
-      await refreshDashboardTelemetry();
     });
 
     // Tela 2: Projetos
@@ -3695,16 +4194,6 @@
     });
 
     // Tela 3: Importação de Dados
-    document.getElementById("btn-load-sample-piloto")?.addEventListener("click", () => {
-      loadSampleDataset("piloto", "Piloto Varejo Sustentável");
-    });
-    document.getElementById("btn-load-sample-adverso")?.addEventListener("click", () => {
-      loadSampleDataset("adversos", "Base Adversa (Teste)");
-    });
-    document.getElementById("btn-load-sample-curto")?.addEventListener("click", () => {
-      loadSampleDataset("curto", "Série Curta (5 Meses)");
-    });
-
     const fileInput = document.getElementById("dataset-file-input");
     const dropzone = document.getElementById("upload-dropzone");
     const selectFilesBtn = document.getElementById("btn-select-files");
@@ -3868,8 +4357,12 @@
       }
 
       try {
-        setInlineFeedback("import-feedback", `Iniciando importação controlada de ${summary.readyToSend} arquivo(s)...`);
         const projectId = await ensureActiveProjectForAction();
+        if (!projectId) {
+          setInlineFeedback("import-feedback", "Crie ou selecione um projeto corporativo antes de importar arquivos.", true);
+          return;
+        }
+        setInlineFeedback("import-feedback", `Iniciando importação controlada de ${summary.readyToSend} arquivo(s)...`);
         await batchController.startImport({ projectId });
       } catch (err) {
         setInlineFeedback("import-feedback", `Falha na ingestão do lote: ${err.message}`, true);
@@ -4009,32 +4502,14 @@
     bindSimulatorSliders();
     document.getElementById("form-simulator")?.addEventListener("submit", executeSimulation);
 
-    document.getElementById("btn-sim-preset-green")?.addEventListener("click", () => {
-      const preset = {
-        cost: -12,
-        energy: -25,
-        demand: 10,
-        logistics: -20,
-        reverse: 35,
-      };
-      ["cost", "energy", "demand", "logistics", "reverse"].forEach((k) => {
-        const s = document.getElementById(`sim-${k}-slider`);
-        const i = document.getElementById(`sim-${k}-input`);
-        if (s) s.value = String(preset[k]);
-        if (i) i.value = String(preset[k]);
-      });
-      executeSimulation();
-    });
-
     document.getElementById("btn-sim-reset")?.addEventListener("click", () => {
-      const defaults = { cost: -10, energy: -15, demand: 8, logistics: -12, reverse: 20 };
-      ["cost", "energy", "demand", "logistics", "reverse"].forEach((k) => {
+      ["cost", "energy", "demand", "logistics", "reverse", "water", "waste"].forEach((k) => {
         const s = document.getElementById(`sim-${k}-slider`);
         const i = document.getElementById(`sim-${k}-input`);
-        if (s) s.value = String(defaults[k]);
-        if (i) i.value = String(defaults[k]);
+        if (s) s.value = "0";
+        if (i) i.value = "0";
       });
-      setInlineFeedback("simulator-feedback", "Parâmetros restaurados para os valores padrão.");
+      setInlineFeedback("simulator-feedback", "Parâmetros zerados (linha de base sem intervenção).");
     });
 
     // Tela 8: Central de Validação
@@ -4237,23 +4712,46 @@
     });
 
     // Controles Fase 3: Conectores Somente-Leitura, Recalibração Assistida e Avaliação Experimental LoRA
-    document.getElementById("btn-sync-watched-samples")?.addEventListener("click", async () => {
+    document.getElementById("form-register-connector")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
       if (!state.activeProjectId) {
-        setInlineFeedback("connector-sync-feedback", "Selecione um projeto ativo para registrar e sincronizar um conector.", true);
+        setInlineFeedback(
+          "connector-sync-feedback",
+          "Selecione ou crie um projeto ativo para registrar e sincronizar um conector.",
+          true
+        );
         return;
       }
+      const name = document.getElementById("connector-name-input")?.value?.trim() || "";
+      const connType = document.getElementById("connector-type-select")?.value || "watched_directory";
+      const pathVal = document.getElementById("connector-path-input")?.value?.trim() || "";
+      const queryVal = document.getElementById("connector-query-input")?.value?.trim() || "*.csv";
+
+      if (!name || !pathVal) {
+        setInlineFeedback("connector-sync-feedback", "Informe o nome do conector e o caminho autorizado.", true);
+        return;
+      }
+
+      const config =
+        connType === "sqlite_external"
+          ? { db_path: pathVal }
+          : { directory_path: pathVal };
+
       try {
         setInlineFeedback("connector-sync-feedback", "Registrando e sincronizando conector somente-leitura...");
-        const connRes = await apiRequest(`/api/projects/${encodeURIComponent(state.activeProjectId)}/connectors`, {
-          method: "POST",
-          body: JSON.stringify({
-            name: "Diretório Corporativo Monitorado (Samples)",
-            connector_type: "watched_directory",
-            config: { directory_path: "samples" },
-            query_or_table: "*.csv",
-            watermark_column: "periodo",
-          }),
-        });
+        const connRes = await apiRequest(
+          `/api/projects/${encodeURIComponent(state.activeProjectId)}/connectors`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name,
+              connector_type: connType,
+              config,
+              query_or_table: queryVal,
+              watermark_column: "periodo",
+            }),
+          }
+        );
         const syncRes = await apiRequest(
           `/api/projects/${encodeURIComponent(state.activeProjectId)}/connectors/${encodeURIComponent(connRes.id)}/sync`,
           { method: "POST", body: JSON.stringify({}) }
@@ -4564,8 +5062,15 @@
     updateSessionUI();
     bindEvents();
     updateWorkflowStates();
-    await ensureLocalSession(true);
-    await Promise.all([loadMemoryStatus(), loadModelSettings(), loadProjects()]);
+    const hasSession = await ensureLocalSession(true);
+    if (hasSession) {
+      await Promise.all([loadMemoryStatus(), loadModelSettings(), loadEmissionFactors(), loadProjects()]);
+    } else {
+      syncProjectSelectors();
+      renderProjectsGrid();
+      updateDashboardKPIs();
+      openSessionModal();
+    }
     window.EcoBIOnboarding?.init({ switchView, currentView: state.currentView });
   }
 

@@ -151,7 +151,7 @@ def test_root_start_script_serves_health_and_onboarding_then_shuts_down_cleanly(
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(project_root / relative_path, destination)
 
-    for folder in ("backend", "frontend", "samples"):
+    for folder in ("backend", "frontend"):
         shutil.copytree(
             project_root / folder,
             isolated_root / folder,

@@ -296,15 +296,102 @@ CANONICAL_COLUMNS_SPEC = {
     "impostos_devolucoes": "Deduções de impostos e devoluções operacionais em BRL",
     "custo_fixo": "Custos fixos operacionais e estruturais em BRL",
     "custo_variavel": "Custos variáveis operacionais e produtivos em BRL",
+    "despesas_operacionais": "Despesas operacionais administrativas/comerciais em BRL",
     "unidades_vendidas": "Total de unidades de produtos comercializados",
+    "quantidade_produzida": "Volume ou quantidade total produzida no período (un/t)",
+    "preco_unitario": "Preço médio unitário praticado em BRL",
+    "centro_custo": "Centro de custo contábil ou gerencial",
+    "unidade_operacional": "Unidade operacional, filial ou planta industrial",
     "energia_kwh": "Consumo de energia elétrica adquirida em kWh (Escopo 2)",
+    "consumo_agua_m3": "Consumo total de água em metros cúbicos (m³)",
     "combustivel_litros": "Consumo de combustíveis fósseis diretos em Litros (Escopo 1)",
+    "transporte_tkm": "Transporte rodoviário de carga realizado em tonelada-quilômetro (t.km - Escopo 3)",
+    "materia_prima_kg": "Consumo de matéria-prima em quilogramas (kg)",
     "residuos_gerados_kg": "Massa total de resíduos sólidos gerados em kg",
     "residuos_reciclados_kg": "Massa de resíduos destinados à reciclagem em kg",
     "devolucoes_logistica_reversa_un": "Unidades recolhidas via logística reversa",
     "volume_total_entregas_un": "Volume total de entregas logísticas realizadas",
     "creditos_carbono_tco2e": "Créditos de carbono adquiridos/aposentados em tCO2e",
     "observacoes": "Notas operacionais textuais complementares",
+}
+
+CANONICAL_DATA_DICTIONARY: List[Dict[str, Any]] = [
+    {"field": "periodo", "label": "Período de Referência", "domain": "Temporal", "expected_type": "date/string", "unit": "YYYY-MM / Data", "required_for": ["financial", "esg", "predictive"], "description": CANONICAL_COLUMNS_SPEC["periodo"]},
+    {"field": "receita_bruta", "label": "Receita Bruta", "domain": "Financeiro", "expected_type": "numeric", "unit": "BRL", "required_for": ["financial"], "description": CANONICAL_COLUMNS_SPEC["receita_bruta"]},
+    {"field": "impostos_devolucoes", "label": "Impostos e Devoluções", "domain": "Financeiro", "expected_type": "numeric", "unit": "BRL", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["impostos_devolucoes"]},
+    {"field": "custo_fixo", "label": "Custos Fixos", "domain": "Financeiro", "expected_type": "numeric", "unit": "BRL", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["custo_fixo"]},
+    {"field": "custo_variavel", "label": "Custos Variáveis", "domain": "Financeiro", "expected_type": "numeric", "unit": "BRL", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["custo_variavel"]},
+    {"field": "despesas_operacionais", "label": "Despesas Operacionais", "domain": "Financeiro", "expected_type": "numeric", "unit": "BRL", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["despesas_operacionais"]},
+    {"field": "unidades_vendidas", "label": "Unidades Vendidas", "domain": "Operacional", "expected_type": "numeric", "unit": "un", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["unidades_vendidas"]},
+    {"field": "quantidade_produzida", "label": "Quantidade Produzida", "domain": "Operacional", "expected_type": "numeric", "unit": "un/t", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["quantidade_produzida"]},
+    {"field": "preco_unitario", "label": "Preço Unitário", "domain": "Financeiro", "expected_type": "numeric", "unit": "BRL/un", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["preco_unitario"]},
+    {"field": "centro_custo", "label": "Centro de Custo", "domain": "Organizacional", "expected_type": "string", "unit": "código/texto", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["centro_custo"]},
+    {"field": "unidade_operacional", "label": "Unidade Operacional", "domain": "Organizacional", "expected_type": "string", "unit": "texto", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["unidade_operacional"]},
+    {"field": "energia_kwh", "label": "Energia Elétrica (Escopo 2)", "domain": "Ambiental", "expected_type": "numeric", "unit": "kWh", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["energia_kwh"]},
+    {"field": "consumo_agua_m3", "label": "Consumo de Água", "domain": "Ambiental", "expected_type": "numeric", "unit": "m³", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["consumo_agua_m3"]},
+    {"field": "combustivel_litros", "label": "Combustível Fóssil (Escopo 1)", "domain": "Ambiental", "expected_type": "numeric", "unit": "L", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["combustivel_litros"]},
+    {"field": "transporte_tkm", "label": "Transporte Rodoviário (Escopo 3)", "domain": "Ambiental", "expected_type": "numeric", "unit": "t.km", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["transporte_tkm"]},
+    {"field": "materia_prima_kg", "label": "Matéria-Prima", "domain": "Ambiental", "expected_type": "numeric", "unit": "kg", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["materia_prima_kg"]},
+    {"field": "residuos_gerados_kg", "label": "Resíduos Gerados", "domain": "Ambiental", "expected_type": "numeric", "unit": "kg", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["residuos_gerados_kg"]},
+    {"field": "residuos_reciclados_kg", "label": "Resíduos Reciclados", "domain": "Ambiental", "expected_type": "numeric", "unit": "kg", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["residuos_reciclados_kg"]},
+    {"field": "devolucoes_logistica_reversa_un", "label": "Devoluções Logística Reversa", "domain": "Operacional", "expected_type": "numeric", "unit": "un", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["devolucoes_logistica_reversa_un"]},
+    {"field": "volume_total_entregas_un", "label": "Volume Total de Entregas", "domain": "Operacional", "expected_type": "numeric", "unit": "un", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["volume_total_entregas_un"]},
+    {"field": "creditos_carbono_tco2e", "label": "Créditos de Carbono (Separados)", "domain": "GHG", "expected_type": "numeric", "unit": "tCO2e", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["creditos_carbono_tco2e"]},
+    {"field": "observacoes", "label": "Observações", "domain": "Texto", "expected_type": "string", "unit": "texto", "required_for": [], "description": CANONICAL_COLUMNS_SPEC["observacoes"]},
+]
+
+
+AUTO_FIELD_SYNONYMS: Dict[str, str] = {
+    "periodo": "periodo",
+    "data": "periodo",
+    "mes": "periodo",
+    "competencia": "periodo",
+    "receita_bruta": "receita_bruta",
+    "faturamento": "receita_bruta",
+    "receita": "receita_bruta",
+    "impostos_devolucoes": "impostos_devolucoes",
+    "impostos": "impostos_devolucoes",
+    "deducoes": "impostos_devolucoes",
+    "custo_fixo": "custo_fixo",
+    "custos_fixos": "custo_fixo",
+    "custo_variavel": "custo_variavel",
+    "custos_variaveis": "custo_variavel",
+    "despesas_operacionais": "despesas_operacionais",
+    "despesas": "despesas_operacionais",
+    "unidades_vendidas": "unidades_vendidas",
+    "quantidade_vendida": "unidades_vendidas",
+    "quantidade_produzida": "quantidade_produzida",
+    "producao": "quantidade_produzida",
+    "preco_unitario": "preco_unitario",
+    "preco": "preco_unitario",
+    "centro_custo": "centro_custo",
+    "unidade_operacional": "unidade_operacional",
+    "unidade": "unidade_operacional",
+    "filial": "unidade_operacional",
+    "energia_kwh": "energia_kwh",
+    "kwh": "energia_kwh",
+    "eletricidade_kwh": "energia_kwh",
+    "consumo_agua_m3": "consumo_agua_m3",
+    "agua_m3": "consumo_agua_m3",
+    "consumo_agua": "consumo_agua_m3",
+    "combustivel_litros": "combustivel_litros",
+    "combustivel_l": "combustivel_litros",
+    "diesel_litros": "combustivel_litros",
+    "transporte_tkm": "transporte_tkm",
+    "tkm": "transporte_tkm",
+    "materia_prima_kg": "materia_prima_kg",
+    "materia_prima": "materia_prima_kg",
+    "residuos_gerados_kg": "residuos_gerados_kg",
+    "residuos_kg": "residuos_gerados_kg",
+    "residuos_reciclados_kg": "residuos_reciclados_kg",
+    "reciclagem_kg": "residuos_reciclados_kg",
+    "devolucoes_logistica_reversa_un": "devolucoes_logistica_reversa_un",
+    "logistica_reversa_un": "devolucoes_logistica_reversa_un",
+    "volume_total_entregas_un": "volume_total_entregas_un",
+    "entregas_un": "volume_total_entregas_un",
+    "creditos_carbono_tco2e": "creditos_carbono_tco2e",
+    "creditos_carbono": "creditos_carbono_tco2e",
+    "observacoes": "observacoes",
 }
 
 
@@ -953,6 +1040,8 @@ def profile_dataset_quality(
 
     overall_quality_score = max(0.0, min(100.0, round(score, 1)))
 
+    dictionary_assessment = build_dataset_dictionary_assessment(dataset_id, df=df)
+
     summary = {
         "overall_quality_score": overall_quality_score,
         "completeness_pct": completeness_pct,
@@ -965,6 +1054,7 @@ def profile_dataset_quality(
         "inconsistencies": inconsistencies,
         "outliers_by_column": outliers_by_col,
         "column_profiles": column_profiles,
+        "dictionary_readiness": dictionary_assessment.get("readiness", {}),
         "rules_evaluated": [
             "REG-QUAL-01: Completude Mínima (>= 80% APROVADO, >= 90% PLENO)",
             "REG-QUAL-02: Duplicidade Crítica (<= 5% tolerável)",
@@ -1071,3 +1161,156 @@ def save_column_mapping(
     )
 
     return saved
+
+
+def build_dataset_dictionary_assessment(
+    dataset_id: str,
+    df: Optional[pd.DataFrame] = None,
+) -> Dict[str, Any]:
+    """Avalia a compatibilidade do dataset com o dicionário de dados e cada motor analítico."""
+    record = database.get_dataset(dataset_id)
+    if not record:
+        raise ValueError(f"Dataset '{dataset_id}' não encontrado.")
+
+    frame = df if df is not None else load_dataset_dataframe(record)
+    persisted_mapping = database.get_dataset_mapping(dataset_id)
+    canonical_to_source: Dict[str, str] = {}
+
+    for col in frame.columns:
+        col_str = str(col).strip()
+        col_lower = col_str.lower()
+        target: Optional[str] = None
+        if col_str in persisted_mapping:
+            target = persisted_mapping[col_str]
+        elif col_lower in persisted_mapping:
+            target = persisted_mapping[col_lower]
+        elif col_lower in AUTO_FIELD_SYNONYMS:
+            target = AUTO_FIELD_SYNONYMS[col_lower]
+        if target and target not in canonical_to_source:
+            canonical_to_source[target] = col_str
+
+    total_rows = len(frame)
+    fields: List[Dict[str, Any]] = []
+    field_status_map: Dict[str, str] = {}
+
+    for spec in CANONICAL_DATA_DICTIONARY:
+        canon = spec["field"]
+        mapped_col = canonical_to_source.get(canon)
+        detected_type = "ausente"
+        null_pct = 100.0
+        status = "AUSENTE"
+
+        if mapped_col and mapped_col in frame.columns:
+            series = frame[mapped_col]
+            null_count = int(series.isna().sum())
+            null_pct = round((null_count / total_rows) * 100.0, 2) if total_rows > 0 else 100.0
+
+            if spec["expected_type"] == "numeric":
+                num_vals = _to_float_series(series)
+                valid_num = int(num_vals.notna().sum())
+                non_null = max(1, total_rows - null_count)
+                if valid_num == 0 and (total_rows - null_count) > 0:
+                    detected_type = "string"
+                    status = "TIPO_INCOMPATIVEL"
+                elif valid_num < non_null * 0.8:
+                    detected_type = "numeric_parcial"
+                    status = "INCOMPLETO"
+                else:
+                    detected_type = "numeric"
+                    status = "INCOMPLETO" if null_pct > 20.0 else "OK"
+            elif spec["expected_type"] == "date/string":
+                detected_type = "date/string"
+                status = "INCOMPLETO" if null_pct > 20.0 else "OK"
+            else:
+                detected_type = "string"
+                status = "INCOMPLETO" if null_pct > 50.0 else "OK"
+
+        field_status_map[canon] = status
+        fields.append({
+            "expected_field": canon,
+            "label": spec["label"],
+            "domain": spec["domain"],
+            "mapped_column": mapped_col,
+            "expected_type": spec["expected_type"],
+            "detected_type": detected_type,
+            "unit": spec["unit"],
+            "required_for": spec["required_for"],
+            "null_pct": null_pct,
+            "status": status,
+            "description": spec["description"],
+        })
+
+    fin_has_any = any(
+        field_status_map.get(c) in ("OK", "INCOMPLETO")
+        for c in ("receita_bruta", "custo_fixo", "custo_variavel", "despesas_operacionais")
+    )
+    esg_has_any = any(
+        field_status_map.get(c) in ("OK", "INCOMPLETO")
+        for c in ("energia_kwh", "combustivel_litros", "residuos_gerados_kg", "consumo_agua_m3", "volume_total_entregas_un", "transporte_tkm")
+    )
+
+    fin_missing = [
+        c for c in ("periodo", "receita_bruta", "custo_fixo", "custo_variavel")
+        if field_status_map.get(c) not in ("OK", "INCOMPLETO")
+    ]
+    esg_missing = [
+        c for c in ("energia_kwh", "combustivel_litros", "residuos_gerados_kg")
+        if field_status_map.get(c) not in ("OK", "INCOMPLETO")
+    ]
+
+    pred_numeric_cols = [
+        f["expected_field"]
+        for f in fields
+        if f["expected_type"] == "numeric" and f["status"] in ("OK", "INCOMPLETO")
+    ]
+    pred_ready = total_rows >= 12 and len(pred_numeric_cols) >= 1 and field_status_map.get("periodo") in ("OK", "INCOMPLETO")
+
+    readiness = {
+        "financial": {
+            "ready": fin_has_any,
+            "missing_fields": fin_missing,
+            "reason": (
+                "Campos financeiros mínimos identificados."
+                if fin_has_any
+                else "Nenhuma coluna financeira (receita ou custos) mapeada no dataset."
+            ),
+        },
+        "esg": {
+            "ready": esg_has_any,
+            "missing_fields": esg_missing,
+            "reason": (
+                "Atividades ambientais/GEE identificadas para cálculo."
+                if esg_has_any
+                else "Nenhuma atividade ambiental (energia, combustível, água, resíduos ou transporte) mapeada."
+            ),
+        },
+        "predictive": {
+            "ready": pred_ready,
+            "available_periods": total_rows,
+            "minimum_required": 12,
+            "missing_fields": [] if pred_ready else (["periodo"] if field_status_map.get("periodo") not in ("OK", "INCOMPLETO") else []),
+            "reason": (
+                f"Pronto para backtesting temporal ({total_rows} períodos)."
+                if pred_ready
+                else f"Histórico insuficiente ({total_rows} < 12 períodos) ou coluna temporal/alvo ausente."
+            ),
+        },
+        "simulation": {
+            "ready": fin_has_any or esg_has_any,
+            "reason": (
+                "Elegível para linha de base real após executar análise Financeira/ESG."
+                if (fin_has_any or esg_has_any)
+                else "Importe e mapeie variáveis financeiras ou ambientais antes de simular."
+            ),
+        },
+    }
+
+    return {
+        "dataset_id": dataset_id,
+        "filename": record["filename"],
+        "file_hash": record["file_hash"],
+        "row_count": total_rows,
+        "column_count": len(frame.columns),
+        "fields": fields,
+        "readiness": readiness,
+    }

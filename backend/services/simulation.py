@@ -58,6 +58,8 @@ def run_impact_simulation(
     demand_chg = float(variations.get("demand_change_pct", 0.0))
     log_opt = float(variations.get("logistics_optimization_pct", 0.0))
     rev_log = float(variations.get("reverse_logistics_adoption_pct", 0.0))
+    water_red = float(variations.get("water_reduction_pct", 0.0))
+    waste_red = float(variations.get("waste_reduction_pct", 0.0))
     env_inv = float(variations.get("environmental_investment_brl", 0.0))
 
     # Reduções relativas não podem exceder 100% nem ser inferiores a -100%
@@ -67,6 +69,8 @@ def run_impact_simulation(
         ("fuel_reduction_pct", fuel_red),
         ("logistics_optimization_pct", log_opt),
         ("reverse_logistics_adoption_pct", rev_log),
+        ("water_reduction_pct", water_red),
+        ("waste_reduction_pct", waste_red),
     ]:
         if abs(val) > 100.0:
             raise ValueError(
@@ -93,6 +97,11 @@ def run_impact_simulation(
             f"A análise base '{base_analysis_id}' pertence a outro projeto (esperado: '{project_id}')."
         )
 
+    if base_analysis.get("analysis_type") != "financial_esg":
+        raise ValueError(
+            f"A análise base '{base_analysis_id}' deve ser do tipo 'financial_esg' para construir linha de base real."
+        )
+
     result_raw = base_analysis.get("result_json", {})
     if isinstance(result_raw, str):
         try:
@@ -104,23 +113,61 @@ def run_impact_simulation(
 
     fin = base_data.get("financial_kpis", {})
     esg = base_data.get("esg_kpis", {})
+    trace = base_data.get("traceability", {})
+    base_dataset_id = base_analysis.get("dataset_id") or trace.get("dataset_id")
+    ds_meta = database.get_dataset(base_dataset_id) if base_dataset_id else None
+    quality_rep = database.get_latest_quality_report(base_dataset_id) if base_dataset_id else None
 
-    # Valores Históricos Consolidados da Análise Base
-    hist_rec_liq = float(fin.get("receita_liquida_total", 0.0))
-    hist_custo_total = float(fin.get("custo_total", 0.0))
-    hist_custo_fixo = float(fin.get("custo_fixo_total", 0.0))
-    hist_custo_var = float(fin.get("custo_variavel_total", 0.0))
-    hist_lucro = float(fin.get("lucro_operacional_total", 0.0))
+    def _opt_float(val: Any) -> Optional[float]:
+        if val is None:
+            return None
+        try:
+            fval = float(val)
+            return None if np.isnan(fval) else fval
+        except (TypeError, ValueError):
+            return None
 
-    hist_energia = float(esg.get("energia_total_kwh", 0.0))
-    hist_comb = float(esg.get("combustivel_total_litros", 0.0))
-    hist_sc1 = float(esg.get("scope1_co2e_tons", 0.0))
-    hist_sc2 = float(esg.get("scope2_co2e_tons", 0.0))
-    hist_sc3 = float(esg.get("scope3_co2e_tons", 0.0))
-    hist_emiss_bruta = float(esg.get("total_gross_emissions_co2e_tons", 0.0))
-    hist_res_ger = float(esg.get("residuos_gerados_kg", 0.0))
-    hist_res_rec = float(esg.get("residuos_reciclados_kg", 0.0))
-    hist_rec_pct = float(esg.get("taxa_reciclagem_pct", 0.0))
+    import numpy as np
+
+    hist_rec_liq = _opt_float(fin.get("receita_liquida_total"))
+    hist_custo_total = _opt_float(fin.get("custo_total"))
+    hist_custo_fixo = _opt_float(fin.get("custo_fixo_total"))
+    hist_custo_var = _opt_float(fin.get("custo_variavel_total"))
+    hist_lucro = _opt_float(fin.get("lucro_operacional_total"))
+
+    hist_energia = _opt_float(esg.get("energia_total_kwh"))
+    hist_agua = _opt_float(esg.get("agua_total_m3"))
+    hist_comb = _opt_float(esg.get("combustivel_total_litros"))
+    hist_sc1 = _opt_float(esg.get("scope1_co2e_tons"))
+    hist_sc2 = _opt_float(esg.get("scope2_co2e_tons"))
+    hist_sc3 = _opt_float(esg.get("scope3_co2e_tons"))
+    hist_emiss_bruta = _opt_float(esg.get("total_gross_emissions_co2e_tons"))
+    hist_res_ger = _opt_float(esg.get("residuos_gerados_kg"))
+    hist_res_rec = _opt_float(esg.get("residuos_reciclados_kg"))
+    hist_rec_pct = _opt_float(esg.get("taxa_reciclagem_pct"))
+
+    available_parameters = {
+        "cost_reduction_pct": hist_custo_total is not None,
+        "electricity_reduction_pct": hist_energia is not None or hist_sc2 is not None,
+        "fuel_reduction_pct": hist_comb is not None or hist_sc1 is not None,
+        "demand_change_pct": hist_rec_liq is not None,
+        "logistics_optimization_pct": hist_sc3 is not None,
+        "reverse_logistics_adoption_pct": hist_res_ger is not None and hist_res_rec is not None,
+        "water_reduction_pct": hist_agua is not None,
+        "waste_reduction_pct": hist_res_ger is not None,
+        "environmental_investment_brl": hist_rec_liq is not None or hist_custo_total is not None,
+    }
+
+    baseline_snapshot = {
+        "base_analysis_id": base_analysis_id,
+        "dataset_id": base_dataset_id,
+        "dataset_filename": (ds_meta or {}).get("filename") or trace.get("dataset_filename"),
+        "dataset_sha256": (ds_meta or {}).get("file_hash") or trace.get("dataset_sha256"),
+        "period_range": trace.get("period_analyzed"),
+        "quality_completeness_pct": (quality_rep or {}).get("completeness_pct"),
+        "calculated_at": base_analysis.get("created_at"),
+        "available_parameters": available_parameters,
+    }
 
     historical_values = {
         "receita_liquida_total": hist_rec_liq,
@@ -129,6 +176,7 @@ def run_impact_simulation(
         "custo_variavel_total": hist_custo_var,
         "lucro_operacional_total": hist_lucro,
         "energia_total_kwh": hist_energia,
+        "agua_total_m3": hist_agua,
         "combustivel_total_litros": hist_comb,
         "residuos_gerados_kg": hist_res_ger,
         "residuos_reciclados_kg": hist_res_rec,
@@ -145,57 +193,106 @@ def run_impact_simulation(
         "baseline_cost_brl": hist_custo_total,
         "baseline_profit_brl": hist_lucro,
         "baseline_emissions_co2e_tons": hist_emiss_bruta,
-        "baseline_description": "Projeção inercial mantendo parâmetros históricos constantes sem nova intervenção.",
+        "baseline_water_m3": hist_agua,
+        "baseline_waste_kg": hist_res_ger,
+        "baseline_description": "Projeção inercial baseada na fotografia imutável da análise real selecionada.",
     }
 
-    # 3. Modelagem do Cenário Simulado (Sensibilidade Paramétrica)
-    # Efeito da demanda sobre receita e custo variável
+    # 3. Modelagem do Cenário Simulado (Sensibilidade Paramétrica sem valores inventados)
+    limitations: List[str] = []
     demand_multiplier = 1.0 + (demand_chg / 100.0)
-    sim_revenue = hist_rec_liq * demand_multiplier
-    sim_custo_var_base = hist_custo_var * demand_multiplier
 
-    # Efeito da redução de custos operacionais (afeta custo total)
-    # Se cost_red for positivo, representa redução (ex: 10% economia)
+    sim_revenue: Optional[float] = round(hist_rec_liq * demand_multiplier, 2) if hist_rec_liq is not None else None
+    if hist_rec_liq is None and demand_chg != 0.0:
+        limitations.append("Receita ausente na linha de base; variação de demanda não calculada.")
+
     cost_red_factor = abs(cost_red) / 100.0 if cost_red > 0 else (cost_red / 100.0)
-    sim_custo_total = (hist_custo_fixo + sim_custo_var_base) * (1.0 - cost_red_factor)
-    projected_cost_savings = hist_custo_total - sim_custo_total
-    sim_profit = sim_revenue - sim_custo_total - env_inv
+    if hist_custo_total is not None:
+        base_fixo = hist_custo_fixo if hist_custo_fixo is not None else 0.0
+        base_var = hist_custo_var if hist_custo_var is not None else max(0.0, hist_custo_total - base_fixo)
+        sim_custo_total: Optional[float] = round((base_fixo + base_var * demand_multiplier) * (1.0 - cost_red_factor), 2)
+        projected_cost_savings: Optional[float] = round(hist_custo_total - sim_custo_total, 2)
+    else:
+        sim_custo_total = None
+        projected_cost_savings = None
+        if cost_red != 0.0:
+            limitations.append("Custos ausentes na linha de base; economia de custos não calculada.")
 
-    # Efeito da redução de eletricidade sobre consumo e Escopo 2
+    sim_profit: Optional[float] = (
+        round(sim_revenue - sim_custo_total - env_inv, 2)
+        if (sim_revenue is not None and sim_custo_total is not None)
+        else None
+    )
+
     elec_red_factor = abs(elec_red) / 100.0 if elec_red > 0 else (elec_red / 100.0)
-    sim_energia = max(0.0, hist_energia * (1.0 - elec_red_factor))
-    sim_sc2 = max(0.0, hist_sc2 * (1.0 - elec_red_factor))
+    sim_energia: Optional[float] = round(max(0.0, hist_energia * (1.0 - elec_red_factor)), 2) if hist_energia is not None else None
+    sim_sc2: Optional[float] = round(max(0.0, hist_sc2 * (1.0 - elec_red_factor)), 4) if hist_sc2 is not None else None
 
-    # Efeito da redução de combustível sobre consumo e Escopo 1
     fuel_red_factor = abs(fuel_red) / 100.0 if fuel_red > 0 else (fuel_red / 100.0)
-    sim_comb = max(0.0, hist_comb * (1.0 - fuel_red_factor))
-    sim_sc1 = max(0.0, hist_sc1 * (1.0 - fuel_red_factor))
+    sim_comb: Optional[float] = round(max(0.0, hist_comb * (1.0 - fuel_red_factor)), 2) if hist_comb is not None else None
+    sim_sc1: Optional[float] = round(max(0.0, hist_sc1 * (1.0 - fuel_red_factor)), 4) if hist_sc1 is not None else None
 
-    # Efeito da otimização logística sobre Escopo 3
     log_opt_factor = abs(log_opt) / 100.0 if log_opt > 0 else (log_opt / 100.0)
-    sim_sc3 = max(0.0, hist_sc3 * (1.0 - log_opt_factor))
+    sim_sc3: Optional[float] = round(max(0.0, hist_sc3 * (1.0 - log_opt_factor)), 4) if hist_sc3 is not None else None
 
-    # Efeito da adesão de logística reversa e reciclagem
+    water_red_factor = abs(water_red) / 100.0 if water_red > 0 else (water_red / 100.0)
+    sim_agua: Optional[float] = round(max(0.0, hist_agua * (1.0 - water_red_factor)), 2) if hist_agua is not None else None
+
+    waste_red_factor = abs(waste_red) / 100.0 if waste_red > 0 else (waste_red / 100.0)
+    sim_res_ger: Optional[float] = round(max(0.0, hist_res_ger * (1.0 - waste_red_factor)), 2) if hist_res_ger is not None else None
+
     rev_log_factor = abs(rev_log) / 100.0 if rev_log > 0 else (rev_log / 100.0)
-    sim_res_rec = min(hist_res_ger, hist_res_rec * (1.0 + rev_log_factor))
-    sim_taxa_reciclagem = round((sim_res_rec / hist_res_ger * 100.0), 2) if hist_res_ger > 0 else 0.0
+    if sim_res_ger is not None and hist_res_rec is not None:
+        sim_res_rec = min(sim_res_ger, hist_res_rec * (1.0 + rev_log_factor))
+        sim_taxa_reciclagem: Optional[float] = round((sim_res_rec / sim_res_ger * 100.0), 2) if sim_res_ger > 0 else 0.0
+    else:
+        sim_taxa_reciclagem = None
 
-    # Total de emissões simuladas e emissões evitadas
-    sim_total_emiss = round(sim_sc1 + sim_sc2 + sim_sc3, 4)
-    projected_emissions_avoided = max(0.0, round(hist_emiss_bruta - sim_total_emiss, 4))
+    sim_scopes = [x for x in (sim_sc1, sim_sc2, sim_sc3) if x is not None]
+    sim_total_emiss: Optional[float] = round(sum(sim_scopes), 4) if sim_scopes else None
+    projected_emissions_avoided: Optional[float] = (
+        round(max(0.0, hist_emiss_bruta - sim_total_emiss), 4)
+        if (hist_emiss_bruta is not None and sim_total_emiss is not None)
+        else None
+    )
+
+    def _delta(base_v: Optional[float], sim_v: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
+        if base_v is None or sim_v is None:
+            return None, None
+        abs_d = round(sim_v - base_v, 4)
+        pct_d = round(((sim_v - base_v) / abs(base_v)) * 100.0, 2) if abs(base_v) > 1e-9 else None
+        return abs_d, pct_d
+
+    rev_d, rev_d_pct = _delta(hist_rec_liq, sim_revenue)
+    cost_d, cost_d_pct = _delta(hist_custo_total, sim_custo_total)
+    prof_d, prof_d_pct = _delta(hist_lucro, sim_profit)
+    em_d, em_d_pct = _delta(hist_emiss_bruta, sim_total_emiss)
+
+    deltas = {
+        "revenue_delta_brl": round(rev_d, 2) if rev_d is not None else None,
+        "revenue_delta_pct": rev_d_pct,
+        "cost_delta_brl": round(cost_d, 2) if cost_d is not None else None,
+        "cost_delta_pct": cost_d_pct,
+        "profit_delta_brl": round(prof_d, 2) if prof_d is not None else None,
+        "profit_delta_pct": prof_d_pct,
+        "emissions_delta_tco2e": round(em_d, 4) if em_d is not None else None,
+        "emissions_delta_pct": em_d_pct,
+    }
 
     simulated_scenario = {
-        "projected_revenue_brl": round(sim_revenue, 2),
-        "projected_cost_brl": round(sim_custo_total, 2),
-        "projected_cost_savings_brl": round(projected_cost_savings, 2),
+        "projected_revenue_brl": sim_revenue,
+        "projected_cost_brl": sim_custo_total,
+        "projected_cost_savings_brl": projected_cost_savings,
         "environmental_investment_brl": round(env_inv, 2),
-        "projected_profit_brl": round(sim_profit, 2),
-        "projected_energy_kwh": round(sim_energia, 2),
-        "projected_fuel_liters": round(sim_comb, 2),
+        "projected_profit_brl": sim_profit,
+        "projected_energy_kwh": sim_energia,
+        "projected_water_m3": sim_agua,
+        "projected_fuel_liters": sim_comb,
+        "projected_waste_generated_kg": sim_res_ger,
         "projected_recycling_rate_pct": sim_taxa_reciclagem,
-        "projected_scope1_co2e_tons": round(sim_sc1, 4),
-        "projected_scope2_co2e_tons": round(sim_sc2, 4),
-        "projected_scope3_co2e_tons": round(sim_sc3, 4),
+        "projected_scope1_co2e_tons": sim_sc1,
+        "projected_scope2_co2e_tons": sim_sc2,
+        "projected_scope3_co2e_tons": sim_sc3,
         "projected_total_gross_emissions_co2e_tons": sim_total_emiss,
         "projected_emissions_avoided_co2e_tons": projected_emissions_avoided,
         "applied_variations": {
@@ -205,6 +302,8 @@ def run_impact_simulation(
             "demand_change_pct": demand_chg,
             "logistics_optimization_pct": log_opt,
             "reverse_logistics_adoption_pct": rev_log,
+            "water_reduction_pct": water_red,
+            "waste_reduction_pct": waste_red,
             "environmental_investment_brl": env_inv,
         },
     }
@@ -216,49 +315,67 @@ def run_impact_simulation(
         "measurement_start_date": None,
         "realized_variance_pct": None,
         "description": (
-            "Cenário prospectivo condicional. Os impactos observados serão preenchidos "
-            "após a implementação operacional das medidas e reavaliação de telemetria futura."
+            "Cenário hipotético prospectivo condicional. Os impactos observados só podem ser preenchidos "
+            "após a implementação operacional das medidas e importação de novos períodos reais."
         ),
     }
 
     # 5. Premissas Explícitas
     assumptions: List[str] = [
+        f"Linha de base construída sobre análise real '{base_analysis_id}' (dataset '{baseline_snapshot['dataset_filename'] or 'N/D'}').",
         f"Elasticidade unitária assumida entre redução de consumo de combustíveis ({fuel_red}%) e emissões de Escopo 1.",
         f"Redução linear proporcional de {elec_red}% no consumo de eletricidade e emissões de Escopo 2.",
-        f"Ganhos operacionais logísticos de {log_opt}% impactam diretamente a pegada de transporte terceirizado (Escopo 3).",
-        f"Investimento ambiental de R$ {env_inv:,.2f} contabilizado no fluxo de resultado operacional do período.",
-        "Custos fixos de estrutura permanecem inalterados perante oscilações de curto prazo na demanda.",
+        f"Ganhos operacionais logísticos de {log_opt}% impactam a pegada de transporte (Escopo 3).",
+        f"Investimento ambiental de R$ {env_inv:,.2f} deduzido do resultado operacional simulado.",
+        "Custos fixos estruturais mantidos constantes perante variações de curto prazo na demanda.",
     ]
 
     # 6. Aviso Metodológico Causal Obrigatório
     causal_disclaimer = (
-        "ATENÇÃO METODOLÓGICA E DE GOVERNANÇA: Este cenário representa uma simulação prospectiva "
-        "condicionada estritamente às premissas e variações informadas pelo analista. A projeção "
-        "não constitui comprovação empírica de nexo de causalidade nem garantia de resultado financeiro "
-        "ou ambiental, dependendo de fatores mercadológicos, climáticos e de execução técnica."
+        "ATENÇÃO METODOLÓGICA E DE GOVERNANÇA: Este cenário é uma simulação hipotética condicional "
+        "às premissas informadas pelo analista, calculada sobre a linha de base real sem alterar o "
+        "dataset original. Correlações paramétricas não constituem prova causal direta."
     )
+
+    traceability = {
+        "project_id": project_id,
+        "base_analysis_id": base_analysis_id,
+        "dataset_id": base_dataset_id,
+        "dataset_sha256": baseline_snapshot["dataset_sha256"],
+        "actor": actor,
+        "engine_version": "2.0.0",
+    }
 
     # 7. Persistência em Analyses e Logs de Auditoria
     payload = {
         "base_analysis_id": base_analysis_id,
+        "is_hypothetical": True,
+        "baseline_snapshot": baseline_snapshot,
         "historical_values": historical_values,
         "forecast_values": forecast_values,
         "simulated_scenario": simulated_scenario,
+        "deltas": deltas,
         "observed_impacts": observed_impacts,
         "assumptions": assumptions,
+        "limitations": limitations,
         "causal_disclaimer": causal_disclaimer,
+        "traceability": traceability,
     }
+
+    savings_txt = f"R$ {projected_cost_savings:,.2f}" if projected_cost_savings is not None else "Indisponível"
+    avoided_txt = f"{projected_emissions_avoided:,.2f} tCO2e" if projected_emissions_avoided is not None else "Indisponível"
 
     scenario_analysis = database.create_analysis(
         project_id=project_id,
         analysis_type="scenario",
-        prompt_text=f"Simulação de Cenário What-If sobre análise {base_analysis_id}",
+        prompt_text=f"Simulação What-If sobre análise real {base_analysis_id}",
         model_name="deterministic_scenario_simulator",
+        dataset_id=base_dataset_id,
         parameters=variations,
         result=payload,
         explanation=(
-            f"Cenário simulado: Economia projetada de R$ {projected_cost_savings:,.2f}; "
-            f"Emissões evitadas: {projected_emissions_avoided:,.2f} tCO2e."
+            f"Cenário hipotético simulado: Economia projetada de {savings_txt}; "
+            f"Emissões evitadas: {avoided_txt}."
         ),
         status="COMPLETED",
         created_by=_resolve_user_id(actor),
@@ -272,6 +389,7 @@ def run_impact_simulation(
         project_id=project_id,
         details={
             "base_analysis_id": base_analysis_id,
+            "dataset_id": base_dataset_id,
             "projected_savings_brl": projected_cost_savings,
             "emissions_avoided_tco2e": projected_emissions_avoided,
         },
@@ -283,12 +401,17 @@ def run_impact_simulation(
         "simulation_id": scenario_analysis["id"],
         "project_id": project_id,
         "base_analysis_id": base_analysis_id,
+        "is_hypothetical": True,
         "status": "COMPLETED",
+        "baseline_snapshot": baseline_snapshot,
         "historical_values": historical_values,
         "forecast_values": forecast_values,
         "simulated_scenario": simulated_scenario,
+        "deltas": deltas,
         "observed_impacts": observed_impacts,
         "assumptions": assumptions,
+        "limitations": limitations,
         "causal_disclaimer": causal_disclaimer,
+        "traceability": traceability,
         "created_at": scenario_analysis["created_at"],
     }

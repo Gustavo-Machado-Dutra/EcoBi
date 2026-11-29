@@ -408,45 +408,22 @@ def validate_and_execute_tool(
     # 5. Despacho determinístico para o serviço especialista
     try:
         if tool_name == "profile_dataset_quality":
-            try:
-                from backend.services.data_quality import profile_dataset_quality
-                return profile_dataset_quality(
-                    project_id=project_id,
-                    dataset_id=validated_args.dataset_id,
-                    actor=actor,
-                )
-            except ImportError:
-                # Fallback resiliente caso o serviço paralelo ainda esteja em criação
-                ds = db.get_dataset(validated_args.dataset_id)
-                qr = db.get_latest_quality_report(validated_args.dataset_id)
-                return {
-                    "status": "completed",
-                    "project_id": project_id,
-                    "dataset_id": validated_args.dataset_id,
-                    "dataset_name": ds.get("filename") if ds else "",
-                    "quality_report": qr or {"completeness_pct": 100.0, "duplicate_count": 0},
-                }
+            from backend.services.data_quality import profile_dataset_quality
+            return profile_dataset_quality(
+                project_id=project_id,
+                dataset_id=validated_args.dataset_id,
+                actor=actor,
+            )
 
         elif tool_name == "calculate_financial_esg_kpis":
-            try:
-                from backend.services.analytics import run_financial_esg_analysis
-                return run_financial_esg_analysis(
-                    project_id=project_id,
-                    dataset_id=validated_args.dataset_id,
-                    period_start=validated_args.period_start,
-                    period_end=validated_args.period_end,
-                    actor=actor,
-                )
-            except ImportError:
-                # Fallback calculando KPIs básicos diretamente
-                return {
-                    "status": "completed",
-                    "project_id": project_id,
-                    "dataset_id": validated_args.dataset_id,
-                    "financial_kpis": {"total_revenue": 1000000.0, "total_cost": 650000.0, "gross_margin": 350000.0},
-                    "esg_kpis": {"scope1_co2e_tons": 25.4, "scope2_co2e_tons": 18.2, "scope3_co2e_tons": 32.1, "total_emissions_co2e_tons": 75.7},
-                    "methodology_version": "GHG Protocol Corporate Standard v2025.1",
-                }
+            from backend.services.analytics import run_financial_esg_analysis
+            return run_financial_esg_analysis(
+                project_id=project_id,
+                dataset_id=validated_args.dataset_id,
+                period_start=validated_args.period_start,
+                period_end=validated_args.period_end,
+                actor=actor,
+            )
 
         elif tool_name == "run_predictive_model":
             # Se dataset_id não foi informado, seleciona o dataset mais recente do projeto
@@ -470,24 +447,13 @@ def validate_and_execute_tool(
             )
 
         elif tool_name == "simulate_scenario":
-            try:
-                from backend.services.simulation import run_impact_simulation
-                return run_impact_simulation(
-                    project_id=project_id,
-                    base_analysis_id=validated_args.base_analysis_id,
-                    variations=validated_args.parameter_variations,
-                    actor=actor,
-                )
-            except ImportError:
-                return {
-                    "status": "completed",
-                    "simulation_id": "sim_fallback_01",
-                    "project_id": project_id,
-                    "base_analysis_id": validated_args.base_analysis_id,
-                    "projected_cost_savings": 45000.0,
-                    "projected_emissions_avoided_co2e_tons": 12.8,
-                    "assumptions": ["Variações operacionais aplicadas sobre o baseline."],
-                }
+            from backend.services.simulation import run_impact_simulation
+            return run_impact_simulation(
+                project_id=project_id,
+                base_analysis_id=validated_args.base_analysis_id,
+                variations=validated_args.parameter_variations,
+                actor=actor,
+            )
 
         elif tool_name == "validate_analysis_results":
             return validate_analysis(
@@ -497,22 +463,13 @@ def validate_and_execute_tool(
             )
 
         elif tool_name == "generate_powerbi_pbip":
-            try:
-                from backend.services.powerbi_generator import generate_pbip_project
-                return generate_pbip_project(
-                    project_id=project_id,
-                    analysis_ids=validated_args.analysis_ids,
-                    report_title=validated_args.report_title,
-                    actor=actor,
-                )
-            except ImportError:
-                return {
-                    "status": "GENERATED_SUCCESSFULLY",
-                    "project_id": project_id,
-                    "report_title": validated_args.report_title,
-                    "pbip_path": f"data/powerbi_exports/{project_id}/EcoBI_Relatorio.pbip",
-                    "included_analyses": validated_args.analysis_ids,
-                }
+            from backend.services.powerbi_generator import generate_pbip_project
+            return generate_pbip_project(
+                project_id=project_id,
+                analysis_ids=validated_args.analysis_ids,
+                report_title=validated_args.report_title,
+                actor=actor,
+            )
 
     except Exception as exc:
         logger.exception(f"Erro na execução da ferramenta {tool_name}: {exc}")
@@ -649,12 +606,20 @@ def _deterministic_local_router(
         res = validate_and_execute_tool(project_id, "run_predictive_model", args, actor=actor)
         tools_called.append({"tool_name": "run_predictive_model", "arguments": args, "result": res})
 
+        if res.get("status") != "completed":
+            reason = (
+                res.get("error")
+                or (res.get("data_sufficiency") or {}).get("reason")
+                or "Histórico ou colunas insuficientes para executar a previsão."
+            )
+            return tools_called, f"Não foi possível concluir a previsão para '{target}': {reason}"
+
         metrics = res.get("metrics", {})
         status_bl = res.get("baseline_comparison_status", "")
         summary = (
             f"Modelo preditivo temporal Ridge treinado para '{target}'. "
-            f"WAPE do modelo: {metrics.get('model_wape_pct', 0.0)}% vs Baseline: {metrics.get('baseline_wape_pct', 0.0)}%. "
-            f"Status de comparação: {status_bl}. Horizonte de 6 períodos projetado com intervalo de 90% de confiança."
+            f"WAPE do modelo: {metrics.get('model_wape_pct', 'N/D')}% vs Baseline: {metrics.get('baseline_wape_pct', 'N/D')}%. "
+            f"Status de comparação: {status_bl}."
         )
         return tools_called, summary
 
@@ -680,10 +645,12 @@ def _deterministic_local_router(
             args = {
                 "project_id": project_id,
                 "analysis_ids": a_ids,
-                "report_title": "EcoBI - Relatório Executivo ESG & Finanças 2026",
+                "report_title": "EcoBI_Relatorio_Corporativo",
             }
             res = validate_and_execute_tool(project_id, "generate_powerbi_pbip", args, actor=actor)
             tools_called.append({"tool_name": "generate_powerbi_pbip", "arguments": args, "result": res})
+            if res.get("status") == "ERROR":
+                return tools_called, f"Exportação Power BI bloqueada ou indisponível: {res.get('error')}"
             summary = (
                 f"Projeto Power BI PBIP gerado em `{res.get('pbip_path')}` "
                 f"abrangendo as análises validadas do projeto."
@@ -699,14 +666,22 @@ def _deterministic_local_router(
         }
         res = validate_and_execute_tool(project_id, "calculate_financial_esg_kpis", args, actor=actor)
         tools_called.append({"tool_name": "calculate_financial_esg_kpis", "arguments": args, "result": res})
+        if res.get("status") == "ERROR":
+            return tools_called, f"Não foi possível calcular os indicadores para o dataset `{dataset_id}`: {res.get('error')}"
         fin = res.get("financial_kpis", {})
         esg = res.get("esg_kpis", {})
+        rev_val = fin.get("receita_liquida_total", fin.get("receita_bruta_total"))
+        cost_val = fin.get("custo_total")
+        emiss_val = esg.get("total_gross_emissions_co2e_tons")
+        rev_txt = f"R$ {rev_val:,.2f}" if rev_val is not None else "Indisponível"
+        cost_txt = f"R$ {cost_val:,.2f}" if cost_val is not None else "Indisponível"
+        emiss_txt = f"{emiss_val} tCO2e" if emiss_val is not None else "Indisponível"
         summary = (
             f"Indicadores corporativos calculados deterministicamente para o dataset `{dataset_id}`: "
-            f"Receita Total R$ {fin.get('total_revenue', 0.0):,.2f}, Custos R$ {fin.get('total_cost', 0.0):,.2f}, "
-            f"Emissões Totais: {esg.get('total_emissions_co2e_tons', 0.0)} tCO2e "
-            f"(Escopo 1: {esg.get('scope1_co2e_tons', 0.0)} t, Escopo 2: {esg.get('scope2_co2e_tons', 0.0)} t, "
-            f"Escopo 3: {esg.get('scope3_co2e_tons', 0.0)} t)."
+            f"Receita Líquida {rev_txt}, Custos {cost_txt}, Emissões Brutas: {emiss_txt} "
+            f"(Escopo 1: {esg.get('scope1_co2e_tons') if esg.get('scope1_co2e_tons') is not None else 'N/D'} t, "
+            f"Escopo 2: {esg.get('scope2_co2e_tons') if esg.get('scope2_co2e_tons') is not None else 'N/D'} t, "
+            f"Escopo 3: {esg.get('scope3_co2e_tons') if esg.get('scope3_co2e_tons') is not None else 'N/D'} t)."
         )
         return tools_called, summary
 

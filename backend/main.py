@@ -77,13 +77,6 @@ class ProjectCreateRequest(BaseModel):
     description: str = Field(default="", max_length=1000)
 
 
-class LoadSampleRequest(BaseModel):
-    sample: Optional[str] = None
-    sample_name: Optional[str] = None
-    sample_type: Optional[str] = None
-    filename: Optional[str] = None
-
-
 class QualityMappingRequest(BaseModel):
     dataset_id: Optional[str] = None
     mappings: Optional[Dict[str, str]] = None
@@ -122,6 +115,8 @@ class SimulationRequest(BaseModel):
     demand_variation_pct: Optional[float] = None
     logistics_optimization_pct: Optional[float] = None
     reverse_logistics_adoption_pct: Optional[float] = None
+    water_reduction_pct: Optional[float] = None
+    waste_reduction_pct: Optional[float] = None
     environmental_investment_brl: Optional[float] = None
 
 
@@ -257,7 +252,7 @@ def _resolve_latest_dataset_id(project_id: str, provided_id: Optional[str]) -> s
     if not datasets:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Nenhum dataset importado neste projeto. Carregue um CSV/Excel ou exemplo primeiro.",
+            detail="Nenhum dataset importado neste projeto. Importe um arquivo .csv ou .xlsx primeiro.",
         )
     return str(datasets[0]["id"])
 
@@ -465,6 +460,15 @@ def system_import_policy_endpoint(
     _session: Dict[str, Any] = Depends(get_current_session),
 ) -> Dict[str, Any]:
     return config.get_import_policy()
+
+
+@app.get("/api/emission-factors")
+def list_emission_factors_endpoint(
+    _session: Dict[str, Any] = Depends(get_current_session),
+) -> Dict[str, Any]:
+    _ensure_db_ready()
+    factors = database.list_emission_factors()
+    return {"factors": factors, "count": len(factors)}
 
 
 @app.get("/api/settings/model")
@@ -1072,80 +1076,6 @@ async def upload_dataset_batch_endpoint(
     )
 
 
-@app.post("/api/projects/{project_id}/datasets/load-sample", status_code=status.HTTP_201_CREATED)
-def load_sample_dataset_endpoint(
-    project_id: str,
-    sample: Optional[str] = Query(default=None),
-    sample_name: Optional[str] = Query(default=None),
-    payload: Optional[LoadSampleRequest] = Body(default=None),
-    session: Dict[str, Any] = Depends(get_current_session),
-) -> Dict[str, Any]:
-    try:
-        security.require_role(session, ["admin", "analyst"])
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-
-    _get_project_or_404(project_id)
-
-    sample_key = (
-        sample
-        or sample_name
-        or (payload.sample if payload else None)
-        or (payload.sample_name if payload else None)
-        or (payload.sample_type if payload else None)
-        or "piloto"
-    ).strip().lower()
-
-    sample_files = {
-        "piloto": "ecobi_varejo_piloto.csv",
-        "adversos": "ecobi_dados_adversos.csv",
-        "adverso": "ecobi_dados_adversos.csv",
-        "curto": "ecobi_curto_insuficiente.csv",
-    }
-    target_filename = sample_files.get(sample_key)
-    if not target_filename and payload and payload.filename:
-        candidate = Path(payload.filename).name
-        if candidate in sample_files.values():
-            target_filename = candidate
-
-    if not target_filename:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Amostra desconhecida '{sample_key}'. Opções: piloto, adversos, curto.",
-        )
-
-    src_sample = config.SAMPLES_DIR / target_filename
-    if not src_sample.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Arquivo de exemplo não encontrado em samples/: {target_filename}",
-        )
-
-    actor = session.get("operator_name", "analyst")
-    tmp_dir = Path(tempfile.mkdtemp(prefix="ecobi_sample_"))
-    try:
-        tmp_copy = tmp_dir / target_filename
-        shutil.copy2(src_sample, tmp_copy)
-        dataset = data_quality.ingest_dataset_file(
-            project_id=project_id,
-            file_path=tmp_copy,
-            filename=target_filename,
-            actor=actor,
-            allow_duplicate=True,
-        )
-        quality_report = data_quality.profile_dataset_quality(
-            project_id=project_id,
-            dataset_id=dataset["id"],
-            actor=actor,
-        )
-        return {
-            "dataset": dataset,
-            "quality_report": _enrich_quality_report(quality_report, dataset["id"]),
-        }
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
 @app.get("/api/projects/{project_id}/datasets")
 def list_datasets_endpoint(
     project_id: str,
@@ -1154,6 +1084,20 @@ def list_datasets_endpoint(
     _get_project_or_404(project_id)
     datasets = database.list_datasets(project_id)
     return {"datasets": datasets, "count": len(datasets)}
+
+
+@app.get("/api/projects/{project_id}/datasets/dictionary")
+def get_dataset_dictionary_endpoint(
+    project_id: str,
+    dataset_id: Optional[str] = Query(default=None),
+    _session: Dict[str, Any] = Depends(get_current_session),
+) -> Dict[str, Any]:
+    _get_project_or_404(project_id)
+    ds_id = _resolve_latest_dataset_id(project_id, dataset_id)
+    try:
+        return data_quality.build_dataset_dictionary_assessment(ds_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @app.get("/api/projects/{project_id}/datasets/sample")
@@ -1337,6 +1281,8 @@ def simulate_endpoint(
         "demand_change_pct": payload.demand_change_pct if payload.demand_change_pct is not None else payload.demand_variation_pct,
         "logistics_optimization_pct": payload.logistics_optimization_pct,
         "reverse_logistics_adoption_pct": payload.reverse_logistics_adoption_pct,
+        "water_reduction_pct": payload.water_reduction_pct,
+        "waste_reduction_pct": payload.waste_reduction_pct,
         "environmental_investment_brl": payload.environmental_investment_brl,
     }
     for k, v in field_fallbacks.items():
@@ -1371,6 +1317,30 @@ def list_analyses_endpoint(
     _get_project_or_404(project_id)
     analyses = database.list_analyses(project_id)
     return {"analyses": analyses, "count": len(analyses)}
+
+
+@app.get("/api/projects/{project_id}/simulations")
+def list_simulations_endpoint(
+    project_id: str,
+    _session: Dict[str, Any] = Depends(get_current_session),
+) -> Dict[str, Any]:
+    _get_project_or_404(project_id)
+    analyses = [a for a in database.list_analyses(project_id) if a.get("analysis_type") == "scenario"]
+    simulations: List[Dict[str, Any]] = []
+    for item in analyses:
+        parsed = _safe_parse_json(item.get("result_json"), {})
+        params = _safe_parse_json(item.get("parameters_json"), {})
+        simulations.append({
+            "simulation_id": item["id"],
+            "base_analysis_id": parsed.get("base_analysis_id"),
+            "created_at": item.get("created_at"),
+            "parameters": params,
+            "baseline_snapshot": parsed.get("baseline_snapshot"),
+            "simulated_scenario": parsed.get("simulated_scenario"),
+            "deltas": parsed.get("deltas"),
+            "is_hypothetical": parsed.get("is_hypothetical", True),
+        })
+    return {"simulations": simulations, "count": len(simulations)}
 
 
 # ============================================================================

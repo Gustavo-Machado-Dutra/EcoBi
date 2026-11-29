@@ -309,7 +309,7 @@ def main() -> None:
 
     logger.info("=======================================================")
     logger.info(" EcoBI Intelligence — Plataforma Corporativa Local")
-    logger.info(" Versão: 4.0.0 (Release Piloto Windows)")
+    logger.info(" Versão: 4.0.0 (Operação Local-First Windows)")
     logger.info("=======================================================")
 
     logger.info("Preparando ambiente...")

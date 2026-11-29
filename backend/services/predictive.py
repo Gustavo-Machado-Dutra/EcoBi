@@ -96,12 +96,6 @@ def _resolve_dataset_path(storage_path_str: str) -> Path:
     if p_repo.exists():
         return p_repo
 
-    # 3. Tenta dentro de samples na raiz do repositório
-    filename = Path(storage_path_str).name
-    p_samples = repo_root / "samples" / filename
-    if p_samples.exists():
-        return p_samples
-
     return p_repo
 
 
@@ -241,6 +235,12 @@ def run_predictive_analysis(
     # 2. Carrega DataFrame e ordena estritamente por time_column
     try:
         df_raw = _load_dataframe_from_dataset(dataset_record)
+        from backend.services.analytics import _resolve_canonical_dataframe
+        df_mapped = _resolve_canonical_dataframe(df_raw, dataset_id)
+        if target_column in df_mapped.columns and time_column in df_mapped.columns:
+            df_raw = df_mapped
+        elif target_column not in df_raw.columns and target_column in df_mapped.columns:
+            df_raw = df_mapped
     except Exception as exc:
         err_msg = f"Falha na leitura física do dataset {dataset_id}: {exc}"
         logger.error(err_msg)
@@ -387,8 +387,8 @@ def run_predictive_analysis(
         result_payload["analysis_id"] = analysis_record["id"]
         return result_payload
 
-    # Imputação forward-fill estritamente causal para eventuais nulos pontuais <= 20%
-    y_series = y_series.ffill().bfill()
+    # Imputação forward-fill estritamente causal (sem backfill futuro) para nulos pontuais <= 20%
+    y_series = y_series.ffill()
     if y_series.std() == 0 or np.isnan(y_series.std()):
         reason = f"Coluna alvo '{target_column}' é constante (desvio padrão nulo), impedindo modelagem preditiva."
         result_payload = {
@@ -560,12 +560,25 @@ def run_predictive_analysis(
     naive_preds_arr = naive_bl.predict(y_train, horizon=len(y_test))
     ma_preds_arr = ma_bl.predict(y_train, horizon=len(y_test))
 
-    # 9. Métricas Determinísticas (MAE, RMSE, WAPE, Bias)
+    # 9. Métricas Determinísticas (MAE, RMSE, WAPE, MAPE com proteção a zero, Bias)
     test_sum_actual = float(np.sum(np.abs(y_test)))
     model_mae = float(mean_absolute_error(y_test, y_test_pred))
     model_rmse = float(np.sqrt(mean_squared_error(y_test, y_test_pred)))
     model_wape = float(np.sum(np.abs(y_test - y_test_pred)) / test_sum_actual) if test_sum_actual > 0 else 0.0
     model_bias = float(np.mean(y_test_pred - y_test))
+
+    non_zero_mask = np.abs(y_test) > 1e-9
+    mape_excluded_zeros = int(np.sum(~non_zero_mask))
+    if np.any(non_zero_mask):
+        model_mape: Optional[float] = float(
+            np.mean(np.abs((y_test[non_zero_mask] - y_test_pred[non_zero_mask]) / y_test[non_zero_mask]))
+        )
+        baseline_mape: Optional[float] = float(
+            np.mean(np.abs((y_test[non_zero_mask] - naive_preds_arr[non_zero_mask]) / y_test[non_zero_mask]))
+        )
+    else:
+        model_mape = None
+        baseline_mape = None
 
     # Baseline Naive
     baseline_mae = float(mean_absolute_error(y_test, naive_preds_arr))
@@ -694,6 +707,9 @@ def run_predictive_analysis(
             "model_rmse": round(model_rmse, 4),
             "model_wape": round(model_wape, 4),
             "model_wape_pct": round(model_wape * 100.0, 2),
+            "model_mape": round(model_mape, 4) if model_mape is not None else None,
+            "model_mape_pct": round(model_mape * 100.0, 2) if model_mape is not None else None,
+            "mape_excluded_zeros": mape_excluded_zeros,
             "model_bias": round(model_bias, 4),
             "bias_ratio": round(bias_ratio, 4),
             "target_mean": round(y_mean, 4),
@@ -701,6 +717,8 @@ def run_predictive_analysis(
             "baseline_rmse": round(baseline_rmse, 4),
             "baseline_wape": round(effective_baseline_wape, 4),
             "baseline_wape_pct": round(effective_baseline_wape * 100.0, 2),
+            "baseline_mape": round(baseline_mape, 4) if baseline_mape is not None else None,
+            "baseline_mape_pct": round(baseline_mape * 100.0, 2) if baseline_mape is not None else None,
             "wape_improvement_pct": round(wape_improvement_pct, 2),
             "beats_baseline": beats_baseline,
         },
@@ -709,6 +727,13 @@ def run_predictive_analysis(
         "forecast": forecast_list,
         "baseline_comparison_status": baseline_comparison_status,
         "limitations": limitations,
+        "traceability": {
+            "project_id": project_id,
+            "dataset_id": dataset_id,
+            "dataset_filename": dataset_record.get("filename"),
+            "dataset_sha256": dataset_record.get("file_hash"),
+            "engine_version": "2.0.0",
+        },
     }
 
     # 13. Persistência em `analyses` e Trilha de Auditoria `audit_logs`

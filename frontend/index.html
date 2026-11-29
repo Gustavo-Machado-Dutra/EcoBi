@@ -19,7 +19,7 @@
     } catch {}
   </script>
   <link rel="stylesheet" href="/static/tokens.css?v=20261125-3">
-  <link rel="stylesheet" href="/static/styles.css?v=20261128-1">
+  <link rel="stylesheet" href="/static/styles.css?v=20261128-2">
 </head>
 <body>
   <a href="#main-content" class="skip-link">Pular para o conteúdo principal</a>
@@ -199,11 +199,11 @@
           <div class="global-period-filter" role="group" aria-label="Período para a próxima análise financeira e ESG">
             <div class="form-field">
               <label for="esg-period-start">Período inicial</label>
-              <input type="month" id="esg-period-start" value="2024-01">
+              <input type="month" id="esg-period-start" value="">
             </div>
             <div class="form-field">
               <label for="esg-period-end">Período final</label>
-              <input type="month" id="esg-period-end" value="2025-12">
+              <input type="month" id="esg-period-end" value="">
             </div>
             <span class="global-period-help">Aplica-se somente à próxima análise financeira/ESG.</span>
           </div>
@@ -268,11 +268,8 @@
               <p class="executive-context"><span id="dash-active-project">Selecione um projeto</span><span aria-hidden="true">·</span><span id="dash-active-dataset">Nenhum dataset selecionado</span></p>
             </div>
             <div class="view-header-actions">
-              <button type="button" id="btn-run-guided-demo" class="btn btn-secondary">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                </svg>
-                <span>Carregar &amp; Calcular Caso Piloto</span>
+              <button type="button" id="btn-goto-import-dashboard" class="btn btn-secondary" data-goto-view="view-import">
+                <span>Importar Dados</span>
               </button>
               <button type="button" id="btn-refresh-dashboard" class="btn btn-primary">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -282,6 +279,13 @@
                 </svg>
                 <span>Atualizar Telemetria</span>
               </button>
+            </div>
+          </div>
+
+          <div id="dash-operational-status" class="alert-banner alert-info" role="status" aria-live="polite">
+            <div>
+              <strong id="dash-operational-badge" class="badge badge-neutral">Sem dados</strong>
+              <span id="dash-operational-message">Seus indicadores aparecerão aqui após a importação e análise dos dados.</span>
             </div>
           </div>
 
@@ -587,7 +591,7 @@
               <form id="form-create-project" class="stack-form" novalidate>
                 <div class="form-field">
                   <label for="project-name">Nome do Projeto <span class="req-star" aria-hidden="true">*</span></label>
-                  <input type="text" id="project-name" name="name" required placeholder="Ex: EcoVarejo Sustentável 2026" autocomplete="off">
+                  <input type="text" id="project-name" name="name" required placeholder="Ex: Operação Corporativa 2026" autocomplete="off">
                 </div>
 
                 <div class="form-row-2">
@@ -668,56 +672,11 @@
         <section id="view-import" class="view-section" data-tour="module-view-import" aria-labelledby="heading-import" hidden>
           <div class="view-header" data-tour="header-view-import">
             <div>
-              <span class="eyebrow">INGESTÃO TABULAR COM CHUNKING &amp; PROTEÇÃO PII</span>
-              <h1 id="heading-import" class="view-title">Importação de Dados &amp; Bases de Referência</h1>
-              <p class="view-subtitle">Faça upload de arquivos CSV/Excel com leitura em blocos (chunksize=10.000) ou carregue instantaneamente os datasets sintéticos determinísticos do TCC.</p>
+              <span class="eyebrow">INGESTÃO TABULAR LOCAL · VERIFICAÇÃO SHA-256 &amp; LGPD</span>
+              <h1 id="heading-import" class="view-title">Importação de Dados Corporativos</h1>
+              <p class="view-subtitle">Importe os dados da sua empresa para iniciar suas análises em arquivos CSV ou XLSX com processamento local e proteção PII.</p>
             </div>
           </div>
-
-          <!-- Botões Rápidos Obrigatórios para Bases Sintéticas -->
-          <article class="surface-panel sample-loaders-panel">
-            <div class="panel-header" data-tour="import-samples">
-              <div>
-                <h2 class="panel-title">Bases Oficiais de Demonstração &amp; Validação</h2>
-                <p class="panel-subtitle">Carregue um dataset diretamente no projeto ativo via <code>POST /api/projects/{id}/datasets/load-sample</code></p>
-              </div>
-            </div>
-
-            <div class="sample-buttons-grid">
-              <div class="sample-card">
-                <div class="sample-card-head">
-                  <span class="badge badge-approved">Recomendado · 24 Meses</span>
-                  <h3>Piloto Varejo Sustentável</h3>
-                </div>
-                <p>Série temporal consistente (2024-01 a 2025-12) com receita, custos, energia kWh, diesel L, resíduos, logística reversa e créditos de carbono.</p>
-                <button type="button" id="btn-load-sample-piloto" class="btn btn-primary btn-block">
-                  <span>Carregar Piloto Varejo Sustentável</span>
-                </button>
-              </div>
-
-              <div class="sample-card sample-card-adverse">
-                <div class="sample-card-head">
-                  <span class="badge badge-rejected">Auditoria &amp; Stress Test</span>
-                  <h3>Base Adversa (Teste de Governança)</h3>
-                </div>
-                <p>Contém duplicidade exata, campos nulos, receita negativa, reciclado &gt; gerado, PII sintético (CPF/e-mail) e tentativa de prompt injection.</p>
-                <button type="button" id="btn-load-sample-adverso" class="btn btn-terracotta btn-block">
-                  <span>Carregar Base Adversa (Teste)</span>
-                </button>
-              </div>
-
-              <div class="sample-card">
-                <div class="sample-card-head">
-                  <span class="badge badge-warning">5 Meses · Regra REG-PRED-03</span>
-                  <h3>Série Curta Insuficiente</h3>
-                </div>
-                <p>Apenas 5 períodos mensais para testar a detecção determinística de histórico insuficiente para modelagem preditiva.</p>
-                <button type="button" id="btn-load-sample-curto" class="btn btn-secondary btn-block">
-                  <span>Carregar Série Curta (5 Meses)</span>
-                </button>
-              </div>
-            </div>
-          </article>
 
           <!-- Upload CSV/Excel e Lista de Datasets -->
           <div class="import-split-grid">
@@ -824,7 +783,7 @@
 
             <!-- Datasets do Projeto Ativo -->
             <article class="surface-panel">
-              <div class="panel-header">
+              <div class="panel-header" data-tour="import-datasets">
                 <div>
                   <h2 class="panel-title">Datasets Registrados no Projeto</h2>
                   <p class="panel-subtitle">Rastreabilidade de hash SHA-256 e contagem de registros.</p>
@@ -980,17 +939,75 @@
             </form>
           </article>
 
-          <!-- Painel Fase 3: Conectores Corporativos Somente-Leitura & Ingestão Incremental -->
+          <!-- Dicionário de Dados & Prontidão Analítica -->
+          <article class="surface-panel" id="quality-dictionary-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Dicionário de Dados &amp; Prontidão Analítica</h2>
+                <p class="panel-subtitle">Compatibilidade dos campos mapeados com os motores Financeiro, Ambiental/GHG, Preditivo e Simulação.</p>
+              </div>
+              <div class="panel-header-actions readiness-badges-row">
+                <span id="dict-ready-financial" class="badge badge-neutral">Financeiro: Aguardando</span>
+                <span id="dict-ready-esg" class="badge badge-neutral">ESG/GHG: Aguardando</span>
+                <span id="dict-ready-predictive" class="badge badge-neutral">Preditivo: Aguardando</span>
+                <span id="dict-ready-simulation" class="badge badge-neutral">Simulador: Aguardando</span>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table" aria-label="Dicionário de dados e compatibilidade analítica">
+                <thead>
+                  <tr>
+                    <th>Campo Esperado</th>
+                    <th>Coluna Encontrada</th>
+                    <th>Tipo</th>
+                    <th>Unidade</th>
+                    <th>Nulos</th>
+                    <th>Situação</th>
+                  </tr>
+                </thead>
+                <tbody id="quality-dictionary-tbody">
+                  <tr>
+                    <td colspan="6" class="empty-cell">Selecione um dataset para inspecionar a aderência ao dicionário de dados.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- Painel Conectores Corporativos Somente-Leitura & Ingestão Incremental -->
           <article class="surface-panel" id="quality-connectors-panel">
             <div class="panel-header">
               <div>
                 <h2 class="panel-title">Conectores Corporativos Somente-Leitura &amp; Ingestão Incremental</h2>
-                <p class="panel-subtitle"><code>POST /api/projects/{id}/connectors</code> · Suporte a SQLite externo (<code>mode=ro</code>), PostgreSQL Read-Only e diretórios monitorados com linhagem SHA-256.</p>
-              </div>
-              <div class="panel-header-actions">
-                <button type="button" id="btn-sync-watched-samples" class="btn btn-secondary btn-sm">Sincronizar Conector Somente-Leitura</button>
+                <p class="panel-subtitle"><code>POST /api/projects/{id}/connectors</code> · Suporte a SQLite externo (<code>mode=ro</code>), PostgreSQL Read-Only e diretórios monitorados sob <code>data/runtime/watched</code> com linhagem SHA-256.</p>
               </div>
             </div>
+            <form id="form-register-connector" class="stack-form">
+              <div class="form-row-4">
+                <div class="form-field">
+                  <label for="connector-name-input">Nome do Conector</label>
+                  <input type="text" id="connector-name-input" placeholder="Ex: ERP Financeiro Local" required>
+                </div>
+                <div class="form-field">
+                  <label for="connector-type-select">Tipo</label>
+                  <select id="connector-type-select">
+                    <option value="watched_directory">Diretório Monitorado (CSV/XLSX)</option>
+                    <option value="sqlite_external">SQLite Externo (Somente Leitura)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="connector-path-input">Caminho Autorizado</label>
+                  <input type="text" id="connector-path-input" placeholder="Ex: data/runtime/watched/erp" required>
+                </div>
+                <div class="form-field">
+                  <label for="connector-query-input">Padrão / Consulta SELECT</label>
+                  <input type="text" id="connector-query-input" value="*.csv" placeholder="*.csv ou SELECT * FROM tabela">
+                </div>
+              </div>
+              <div class="panel-footer-actions">
+                <button type="submit" id="btn-register-sync-connector" class="btn btn-secondary btn-sm">Registrar e Sincronizar Conector</button>
+              </div>
+            </form>
             <div id="connector-sync-feedback" class="inline-feedback" aria-live="polite"></div>
           </article>
         </section>
@@ -1025,14 +1042,14 @@
 
               <div class="form-row-3 compact-controls">
                 <div class="form-field">
-                  <label for="esg-factor-source">Fonte Metodológica</label>
+                  <label for="esg-factor-source">Fatores de Emissão Cadastrados</label>
                   <select id="esg-factor-source">
-                    <option value="GHG_PROTOCOL_BRASIL_2025">GHG Protocol Brasil / MCTI v2024.1</option>
-                    <option value="IPCC_AR6_DEFAULT">IPCC AR6 Default Factors</option>
+                    <option value="">Fatores oficiais registrados no SQLite</option>
                   </select>
                 </div>
               </div>
 
+              <div id="esg-unavailable-banner" class="alert-banner alert-warning" hidden></div>
               <div id="esg-analysis-feedback" class="inline-feedback" aria-live="polite"></div>
 
               <!-- Resultados Financeiros -->
@@ -1219,12 +1236,7 @@
                 <div class="form-field">
                   <label for="pred-target-col">Variável Alvo (Target)</label>
                   <select id="pred-target-col" name="target_column">
-                    <option value="receita_bruta">receita_bruta (Receita Bruta R$)</option>
-                    <option value="unidades_vendidas">unidades_vendidas (Demanda Un.)</option>
-                    <option value="energia_kwh">energia_kwh (Consumo Elétrico kWh)</option>
-                    <option value="combustivel_litros">combustivel_litros (Combustível L)</option>
-                    <option value="residuos_gerados_kg">residuos_gerados_kg (Resíduos kg)</option>
-                    <option value="custo_variavel">custo_variavel (Custo Variável R$)</option>
+                    <option value="">Selecione um dataset com série temporal...</option>
                   </select>
                 </div>
 
@@ -1381,8 +1393,14 @@
               <p class="view-subtitle">Ajuste os parâmetros operacionais e compare em 4 blocos estritamente separados: Histórico, Previsto, Simulado e Impactos Observados.</p>
             </div>
             <div class="view-header-actions">
-              <button type="button" id="btn-sim-preset-green" class="btn btn-secondary btn-sm">Preset: Descarbonização</button>
-              <button type="button" id="btn-sim-reset" class="btn btn-ghost btn-sm">Resetar Controles</button>
+              <button type="button" id="btn-sim-reset" class="btn btn-ghost btn-sm">Zerar Parâmetros (Linha de Base)</button>
+            </div>
+          </div>
+
+          <div id="sim-baseline-banner" class="alert-banner alert-info" role="status">
+            <div>
+              <strong>Linha de Base Real:</strong>
+              <span id="sim-baseline-text">Selecione um projeto com dados validados para iniciar uma simulação.</span>
             </div>
           </div>
 
@@ -1416,11 +1434,11 @@
                     <label for="sim-cost-slider">1. Redução / Variação de Custos (%)</label>
                     <div class="slider-num-wrap">
                       <label for="sim-cost-input" class="sr-only">Valor numérico da variação de custos em porcentagem</label>
-                      <input type="number" id="sim-cost-input" min="-50" max="50" step="1" value="-10" class="slider-num-input">
+                      <input type="number" id="sim-cost-input" min="-50" max="50" step="1" value="0" class="slider-num-input">
                       <span>%</span>
                     </div>
                   </div>
-                  <input type="range" id="sim-cost-slider" min="-50" max="50" step="1" value="-10" class="range-slider">
+                  <input type="range" id="sim-cost-slider" min="-50" max="50" step="1" value="0" class="range-slider">
                   <span class="field-help">Valores negativos indicam redução de custos variáveis/fixos (ex: -10%).</span>
                 </div>
 
@@ -1430,26 +1448,26 @@
                     <label for="sim-energy-slider">2. Redução de Consumo de Energia Elétrica (%)</label>
                     <div class="slider-num-wrap">
                       <label for="sim-energy-input" class="sr-only">Valor numérico da variação de energia em porcentagem</label>
-                      <input type="number" id="sim-energy-input" min="-60" max="40" step="1" value="-15" class="slider-num-input">
+                      <input type="number" id="sim-energy-input" min="-60" max="40" step="1" value="0" class="slider-num-input">
                       <span>%</span>
                     </div>
                   </div>
-                  <input type="range" id="sim-energy-slider" min="-60" max="40" step="1" value="-15" class="range-slider">
-                  <span class="field-help">Impacta despesas de energia e emissões de Escopo 2 (SIN).</span>
+                  <input type="range" id="sim-energy-slider" min="-60" max="40" step="1" value="0" class="range-slider">
+                  <span class="field-help">Impacta consumo de eletricidade e emissões de Escopo 2 (SIN).</span>
                 </div>
 
                 <!-- 3. Variação de Demanda -->
                 <div class="slider-control-group">
                   <div class="slider-header">
-                    <label for="sim-demand-slider">3. Variação de Demanda / Unidades Vendidas (%)</label>
+                    <label for="sim-demand-slider">3. Variação de Demanda / Volume (%)</label>
                     <div class="slider-num-wrap">
                       <label for="sim-demand-input" class="sr-only">Valor numérico da variação de demanda em porcentagem</label>
-                      <input type="number" id="sim-demand-input" min="-40" max="60" step="1" value="8" class="slider-num-input">
+                      <input type="number" id="sim-demand-input" min="-40" max="60" step="1" value="0" class="slider-num-input">
                       <span>%</span>
                     </div>
                   </div>
-                  <input type="range" id="sim-demand-slider" min="-40" max="60" step="1" value="8" class="range-slider">
-                  <span class="field-help">Altera faturamento projetado e escala operacional.</span>
+                  <input type="range" id="sim-demand-slider" min="-40" max="60" step="1" value="0" class="range-slider">
+                  <span class="field-help">Altera faturamento projetado e custos variáveis proporcionais.</span>
                 </div>
 
                 <!-- 4. Otimização Logística -->
@@ -1458,12 +1476,12 @@
                     <label for="sim-logistics-slider">4. Otimização Logística / Combustível (%)</label>
                     <div class="slider-num-wrap">
                       <label for="sim-logistics-input" class="sr-only">Valor numérico da otimização logística em porcentagem</label>
-                      <input type="number" id="sim-logistics-input" min="-60" max="40" step="1" value="-12" class="slider-num-input">
+                      <input type="number" id="sim-logistics-input" min="-60" max="40" step="1" value="0" class="slider-num-input">
                       <span>%</span>
                     </div>
                   </div>
-                  <input type="range" id="sim-logistics-slider" min="-60" max="40" step="1" value="-12" class="range-slider">
-                  <span class="field-help">Redução no consumo de diesel por entrega (Escopo 1).</span>
+                  <input type="range" id="sim-logistics-slider" min="-60" max="40" step="1" value="0" class="range-slider">
+                  <span class="field-help">Redução no consumo de combustível (Escopo 1) e transporte (Escopo 3).</span>
                 </div>
 
                 <!-- 5. Logística Reversa e Reciclagem -->
@@ -1472,12 +1490,40 @@
                     <label for="sim-reverse-slider">5. Expansão de Logística Reversa &amp; Reciclagem (%)</label>
                     <div class="slider-num-wrap">
                       <label for="sim-reverse-input" class="sr-only">Valor numérico da expansão de logística reversa em porcentagem</label>
-                      <input type="number" id="sim-reverse-input" min="-20" max="100" step="1" value="20" class="slider-num-input">
+                      <input type="number" id="sim-reverse-input" min="-20" max="100" step="1" value="0" class="slider-num-input">
                       <span>%</span>
                     </div>
                   </div>
-                  <input type="range" id="sim-reverse-slider" min="-20" max="100" step="1" value="20" class="range-slider">
-                  <span class="field-help">Aumenta reaproveitamento de materiais e reduz resíduos em aterro (Escopo 3).</span>
+                  <input type="range" id="sim-reverse-slider" min="-20" max="100" step="1" value="0" class="range-slider">
+                  <span class="field-help">Aumenta reaproveitamento de materiais sobre os resíduos gerados na base.</span>
+                </div>
+
+                <!-- 6. Redução de Consumo de Água -->
+                <div class="slider-control-group">
+                  <div class="slider-header">
+                    <label for="sim-water-slider">6. Redução de Consumo de Água (%)</label>
+                    <div class="slider-num-wrap">
+                      <label for="sim-water-input" class="sr-only">Valor numérico da variação de água em porcentagem</label>
+                      <input type="number" id="sim-water-input" min="-60" max="40" step="1" value="0" class="slider-num-input">
+                      <span>%</span>
+                    </div>
+                  </div>
+                  <input type="range" id="sim-water-slider" min="-60" max="40" step="1" value="0" class="range-slider">
+                  <span class="field-help">Disponível quando a base possui consumo de água (m³).</span>
+                </div>
+
+                <!-- 7. Redução de Resíduos -->
+                <div class="slider-control-group">
+                  <div class="slider-header">
+                    <label for="sim-waste-slider">7. Redução de Geração de Resíduos (%)</label>
+                    <div class="slider-num-wrap">
+                      <label for="sim-waste-input" class="sr-only">Valor numérico da redução de resíduos em porcentagem</label>
+                      <input type="number" id="sim-waste-input" min="-60" max="40" step="1" value="0" class="slider-num-input">
+                      <span>%</span>
+                    </div>
+                  </div>
+                  <input type="range" id="sim-waste-slider" min="-60" max="40" step="1" value="0" class="range-slider">
+                  <span class="field-help">Disponível quando a base possui resíduos gerados (kg).</span>
                 </div>
 
                 <div id="simulator-feedback" class="inline-feedback" aria-live="polite"></div>
@@ -1564,8 +1610,36 @@
                   </div>
                 </div>
                 <ul id="sim-assumptions-list" class="assumptions-list">
-                  <li>Ajuste os controles deslizantes e clique em "Executar Simulação What-If" para registrar o cenário.</li>
+                  <li>Selecione um projeto com dados validados para iniciar uma simulação.</li>
                 </ul>
+              </article>
+
+              <!-- Histórico Comparativo de Cenários Salvos -->
+              <article class="surface-panel">
+                <div class="panel-header">
+                  <div>
+                    <h3 class="panel-title">Comparação de Cenários Salvos</h3>
+                    <p class="panel-subtitle">Histórico reproduzível isolado dos dados originais</p>
+                  </div>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table" aria-label="Cenários simulados salvos">
+                    <thead>
+                      <tr>
+                        <th>ID / Data</th>
+                        <th>Base</th>
+                        <th>Receita Simulada</th>
+                        <th>Lucro Simulado</th>
+                        <th>Emissões Evitadas</th>
+                      </tr>
+                    </thead>
+                    <tbody id="sim-history-tbody">
+                      <tr>
+                        <td colspan="5" class="empty-cell">Nenhum cenário simulado registrado neste projeto.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </article>
             </div>
           </div>
@@ -1657,13 +1731,13 @@
               <form id="form-powerbi-generate" class="stack-form">
                 <div class="form-field">
                   <label for="powerbi-report-title">Título do Relatório Executivo Power BI <span class="req-star" aria-hidden="true">*</span></label>
-                  <input type="text" id="powerbi-report-title" value="EcoBI - Relatório Executivo ESG &amp; Finanças 2026" required>
+                  <input type="text" id="powerbi-report-title" value="" placeholder="Ex: Relatório Corporativo ESG &amp; Finanças" required>
                 </div>
 
                 <div class="form-field">
                   <span class="field-label-text">Selecionar Análises Validadas para Inclusão:</span>
                   <div id="powerbi-analyses-checklist" class="analyses-checklist" role="group" aria-label="Análises disponíveis para o Power BI">
-                    <p class="empty-state-text">Nenhuma análise disponível no projeto ativo.</p>
+                    <p class="empty-state-text">Ainda não existem análises disponíveis para exportação.</p>
                   </div>
                 </div>
 
@@ -2094,13 +2168,13 @@
         <form id="form-session-auth" class="stack-form" novalidate>
           <div class="form-field">
             <label for="session-operator-name">Nome do Operador <span class="req-star" aria-hidden="true">*</span></label>
-            <input type="text" id="session-operator-name" name="operator_name" required placeholder="Ex: Carlos Silva" value="Carlos Silva">
+            <input type="text" id="session-operator-name" name="operator_name" required placeholder="Seu nome completo" value="">
           </div>
 
           <div class="form-row-2">
             <div class="form-field">
               <label for="session-operator-email">E-mail Corporativo <span class="req-star" aria-hidden="true">*</span></label>
-              <input type="email" id="session-operator-email" name="operator_email" required placeholder="carlos.silva@empresa.com.br" value="carlos.silva@ecovarejo.com.br">
+              <input type="email" id="session-operator-email" name="operator_email" required placeholder="operador@empresa.com.br" value="">
             </div>
 
             <div class="form-field">
@@ -2119,10 +2193,7 @@
           <div id="session-form-feedback" class="inline-feedback" aria-live="polite"></div>
 
           <div class="modal-actions">
-            <button type="button" id="btn-quick-demo-session" class="btn btn-secondary">
-              <span>Sessão Rápida Demo Local</span>
-            </button>
-            <button type="submit" id="btn-submit-session" class="btn btn-primary">
+            <button type="submit" id="btn-submit-session" class="btn btn-primary btn-block">
               <span>Iniciar Sessão Segura</span>
             </button>
           </div>
@@ -2131,8 +2202,8 @@
     </div>
   </div>
 
-  <script src="/static/onboarding.js?v=20261125-1" defer></script>
+  <script src="/static/onboarding.js?v=20261128-2" defer></script>
   <script src="/static/batch_import.js?v=20261128-1" defer></script>
-  <script src="/static/app.js?v=20261128-1" defer></script>
+  <script src="/static/app.js?v=20261128-2" defer></script>
 </body>
 </html>

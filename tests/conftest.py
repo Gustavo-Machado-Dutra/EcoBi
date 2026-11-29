@@ -69,8 +69,8 @@ def isolate_environment(tmp_path: Path) -> Generator[None, None, None]:
 
 @pytest.fixture
 def sample_paths() -> Dict[str, Path]:
-    """Retorna os caminhos dos datasets sintéticos oficiais de validação."""
-    base_samples = Path(__file__).resolve().parent.parent / "samples"
+    """Retorna os caminhos dos datasets sintéticos isolados para testes automatizados."""
+    base_samples = Path(__file__).resolve().parent / "fixtures" / "samples"
     return {
         "piloto": base_samples / "ecobi_varejo_piloto.csv",
         "adverso": base_samples / "ecobi_dados_adversos.csv",

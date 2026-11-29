@@ -3831,6 +3831,34 @@ textarea::placeholder {
   }
 }
 
+/* 22B. Estados Operacionais & Dicionário de Dados (Operação Real)
+   ========================================================================== */
+.readiness-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+#dash-operational-status > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+#sim-baseline-banner {
+  margin-bottom: var(--space-4);
+}
+
+.slider-control-group.is-disabled {
+  opacity: 0.55;
+}
+
+.slider-control-group.is-disabled input {
+  cursor: not-allowed;
+}
+
 /* 23. Acessibilidade: Preferência de Movimento Reduzido
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {

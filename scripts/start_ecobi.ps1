@@ -27,7 +27,7 @@ $RootDir = (Resolve-Path "$ScriptDir\..").Path
 Set-Location $RootDir
 
 Write-Host "=======================================================" -ForegroundColor DarkGreen
-Write-Host " EcoBI Intelligence — Release Piloto Windows" -ForegroundColor Green
+Write-Host " EcoBI Intelligence — Operação Local-First Windows" -ForegroundColor Green
 Write-Host " Raiz do Projeto: $RootDir" -ForegroundColor Gray
 Write-Host "=======================================================" -ForegroundColor DarkGreen
 Write-Host "Preparando ambiente..." -ForegroundColor Cyan

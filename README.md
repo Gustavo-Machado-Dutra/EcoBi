@@ -63,6 +63,9 @@ EcoBI/
 │   ├── start_ecobi.bat              # Script duplo-clique de inicialização rápida
 │   └── start_ecobi.ps1              # Script PowerShell de inicialização e monitoramento
 ├── docs/
+│   ├── manual_usuario_ecobi.pdf     # Manual Oficial do Usuário (PDF editorial A4)
+│   ├── manual_usuario_ecobi.md      # Fonte editável em Markdown do Manual do Usuário
+│   ├── assets/manual/               # Capturas de tela ilustrativas usadas no manual
 │   └── windows_deployment.md        # Guia completo de implantação, operação e troubleshooting no Windows
 ├── ecobi.spec                       # Especificação PyInstaller para empacotamento executável Windows
 ├── samples/
@@ -72,6 +75,15 @@ EcoBI/
 │   └── ecobi_curto_insuficiente.csv # Série curta (5 meses) para validação de bloqueio preditivo
 └── tests/                           # Suíte automatizada Pytest (33 testes cobrindo C1 a C24)
 ```
+
+---
+
+## 2B. Manual Oficial do Usuário
+
+O guia passo a passo completo para utilização empresarial da plataforma — cobrindo preparação do ambiente, identificação do operador, importação múltipla, qualidade e dicionário canônico (22 campos), análises financeiras/ESG, assistente IA local, modelagem preditiva, simulador What-If, validação, Power BI, auditoria/LGPD, multiprojeto e agendador — está disponível em:
+
+- **PDF Oficial (A4):** [docs/manual_usuario_ecobi.pdf](docs/manual_usuario_ecobi.pdf)
+- **Fonte Editável (Markdown):** [docs/manual_usuario_ecobi.md](docs/manual_usuario_ecobi.md)
 
 ---
 

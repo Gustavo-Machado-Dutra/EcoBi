@@ -3,7 +3,7 @@ setlocal
 title EcoBI Intelligence — Plataforma Corporativa Local
 
 echo =======================================================
-echo  Iniciando EcoBI Intelligence (Release Piloto Windows)
+echo  Iniciando EcoBI Intelligence (Operacao Local-First Windows)
 echo =======================================================
 
 cd /d "%~dp0\.."

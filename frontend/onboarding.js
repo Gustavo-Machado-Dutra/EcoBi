@@ -55,7 +55,7 @@
     ],
     "view-import": [
       { chapter: "Importa\u00e7\u00e3o", title: "Ingest\u00e3o segura", body: "Importe dados tabulares com hash SHA-256, chunking de mem\u00f3ria e varredura de PII.", target: '[data-tour="header-view-import"]', view: "view-import" },
-      { chapter: "Importa\u00e7\u00e3o", title: "Bases de refer\u00eancia", body: "Carregue bases sint\u00e9ticas piloto, adversa ou curta para validar cada fluxo do sistema.", target: '[data-tour="import-samples"]', view: "view-import" },
+      { chapter: "Importa\u00e7\u00e3o", title: "Datasets registrados", body: "Acompanhe datasets registrados com hash SHA-256, contagem de registros e pr\u00e9via LGPD.", target: '[data-tour="import-datasets"]', view: "view-import" },
       { chapter: "Importa\u00e7\u00e3o", title: "Upload CSV ou Excel", body: "Selecione ou arraste m\u00faltiplos arquivos .csv ou .xlsx para importar em lote com perfilamento.", target: '[data-tour="import-upload"]', view: "view-import" }
     ],
     "view-quality": [

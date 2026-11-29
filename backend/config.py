@@ -33,10 +33,6 @@ DATA_DIR: Path = Path(_env_data_dir).resolve() if _env_data_dir else (APP_DIR / 
 _env_exports_dir = os.getenv("ECOBI_EXPORTS_DIR")
 EXPORTS_DIR: Path = Path(_env_exports_dir).resolve() if _env_exports_dir else (APP_DIR / "data" / "powerbi_exports").resolve()
 
-# Diretório de amostras e datasets de validação
-_env_samples_dir = os.getenv("ECOBI_SAMPLES_DIR")
-SAMPLES_DIR: Path = Path(_env_samples_dir).resolve() if _env_samples_dir else (BUNDLE_DIR / "samples").resolve()
-
 # Caminho do banco de dados SQLite principal
 _env_db_path = os.getenv("ECOBI_DB_PATH")
 if _env_db_path:
