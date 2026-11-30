@@ -20,21 +20,28 @@ html {
   font-size: 16px;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+  overflow: clip;
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
+  position: fixed;
+  inset: 0;
   margin: 0;
   padding: 0;
   width: 100%;
   min-width: 320px;
+  height: 100%;
+  height: 100dvh;
   min-height: 100dvh;
   font-family: var(--font-body);
   background-color: var(--bg-primary);
   color: var(--text-primary);
   line-height: 1.55;
   overflow: hidden;
+  overflow: clip;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   transition: background-color var(--dur-base) var(--ease-editorial), color var(--dur-base) var(--ease-editorial);
@@ -122,9 +129,10 @@ code {
 .app-shell {
   display: flex;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   min-height: 100dvh;
   overflow: hidden;
+  overflow: clip;
   background-color: var(--bg-primary);
 }
 
@@ -132,10 +140,12 @@ code {
 .sidebar {
   width: var(--sidebar-width);
   flex-shrink: 0;
-  height: 100dvh;
+  height: 100%;
   min-height: 0;
   position: sticky;
   top: 0;
+  left: 0;
+  align-self: flex-start;
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -143,6 +153,7 @@ code {
   color: var(--text-primary);
   border-right: 1px solid var(--border-color);
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
   -ms-overflow-style: none;
   transition: width var(--dur-fast) var(--ease-editorial), transform var(--dur-base) var(--ease-editorial), background-color var(--dur-base) var(--ease-editorial);
@@ -335,8 +346,10 @@ code {
   flex: 1 1 auto;
   width: 0;
   min-width: 0;
-  height: 100dvh;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
   background-color: var(--bg-primary);
@@ -701,7 +714,8 @@ code {
   width: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: auto;
   overscroll-behavior: contain;
   padding: clamp(24px, 2.8vw, 40px) clamp(20px, 3vw, 48px);
 }
